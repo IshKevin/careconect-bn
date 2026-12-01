@@ -4,6 +4,9 @@ import { config } from '../config/env';
 import { responseHelpers } from '../utils/responseHelpers';
 import { AuthenticationError } from '../utils/errors';
 import { assertCanReadMedicalRecord } from '../services/access.service';
+import { eq } from 'drizzle-orm';
+import { db } from '../config/database';
+import { users } from '../db/schemas/users';
 
 export const authMiddleware = (req: Request, res: Response, next: NextFunction) => {
   const authHeader = req.header('Authorization') || '';
@@ -38,16 +41,32 @@ export const requireAuth = authMiddleware;
 
 // Role-based middleware
 export const requireRole = (roles: string[]) => {
-  return (req: Request, res: Response, next: NextFunction) => {
-    if (!req.user) {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    const authenticatedUser = req.user;
+    if (!authenticatedUser) {
       return responseHelpers.unauthorized(res, 'Authentication required', req.requestId);
     }
 
-    if (!roles.includes(req.user.userType)) {
-      return responseHelpers.forbidden(res, 'Insufficient permissions', req.requestId);
-    }
+    try {
+      const [currentUser] = await db
+        .select({ userType: users.userType })
+        .from(users)
+        .where(eq(users.userId, authenticatedUser.userId))
+        .limit(1);
 
-    next();
+      if (!currentUser) {
+        return responseHelpers.unauthorized(res, 'User account no longer exists', req.requestId);
+      }
+
+      authenticatedUser.userType = currentUser.userType;
+      if (!roles.includes(currentUser.userType)) {
+        return responseHelpers.forbidden(res, 'Insufficient permissions', req.requestId);
+      }
+
+      next();
+    } catch (error) {
+      next(error);
+    }
   };
 };
 
