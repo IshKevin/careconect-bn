@@ -118,7 +118,7 @@ const create = async (): Promise<void> => {
       .returning();
     const [consultation] = await db
       .insert(consultations)
-      .values({ appointmentId: past.appointmentId, patientId: patientUserId, doctorId, notes: 'Demo consultation: routine check-up, no concerns.' })
+      .values({ appointmentId: past.appointmentId, patientId: patientUserId, doctorId, finalNotes: 'Demo consultation: routine check-up, no concerns.' })
       .returning();
     await db.insert(invoices).values({
       consultationId: consultation.consultationId,

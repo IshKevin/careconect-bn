@@ -9,6 +9,7 @@ import {
 } from '../services/access.service';
 import { AuthorizationError } from '../utils/errors';
 import { createConsultationSchema, updateConsultationSchema } from '../db/schemas/consultations';
+import { z } from 'zod';
 
 const isStaff = (userType: string) => userType === 'admin' || userType === 'super_admin';
 
@@ -20,6 +21,10 @@ export const createConsultation = async (req: Request, res: Response, next: Next
         const created = await consultationService.createConsultation(req.user!.userId, data);
         res.status(201).json(created);
     } catch (err) {
+        if (err instanceof z.ZodError) {
+            res.status(400).json({ success: false, errors: err.errors, requestId: req.requestId });
+            return;
+        }
         next(err);
     }
 };
@@ -67,6 +72,10 @@ export const updateConsultation = async (req: Request, res: Response, next: Next
         const updated = await consultationService.updateConsultation(req.params.consultation_id, req.user!.userId, data);
         res.json(updated);
     } catch (err) {
+        if (err instanceof z.ZodError) {
+            res.status(400).json({ success: false, errors: err.errors, requestId: req.requestId });
+            return;
+        }
         next(err);
     }
 };

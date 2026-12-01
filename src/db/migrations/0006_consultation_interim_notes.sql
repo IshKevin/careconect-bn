@@ -1,1 +1,1 @@
-ALTER TABLE "consultations" ADD COLUMN "interim_notes" text;
+ALTER TABLE "consultations" ADD COLUMN "interim_notes" text;--> statement-breakpoint

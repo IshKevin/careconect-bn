@@ -34,6 +34,7 @@ export class InvoiceService {
         patientId: consultations.patientId,
         doctorId: consultations.doctorId,
         appointmentId: consultations.appointmentId,
+        appointmentStatus: appointments.appointmentStatus,
       })
       .from(consultations)
       .leftJoin(appointments, eq(consultations.appointmentId, appointments.appointmentId))
@@ -42,6 +43,10 @@ export class InvoiceService {
 
     if (!consultation[0]) {
       throw new NotFoundError('Consultation');
+    }
+
+    if (consultation[0].appointmentStatus !== 'completed') {
+      throw new ValidationError('Invoices can only be created after the appointment is completed');
     }
 
     if (requester?.userType === 'doctor') {

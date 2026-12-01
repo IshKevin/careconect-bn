@@ -43,6 +43,13 @@
       "when": 1793541600000,
       "tag": "0005_audit_logs",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1793628000000,
+      "tag": "0006_consultation_interim_notes",
+      "breakpoints": true
     }
   ]
 }

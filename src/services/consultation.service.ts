@@ -38,7 +38,7 @@ export class ConsultationService {
     }
 
     if (appointment[0].doctorId !== doctorId) {
-      throw new ValidationError('You can only create consultations for your own appointments');
+      throw new AuthorizationError('You can only create consultations for your own appointments');
     }
 
     if (appointment[0].appointmentStatus === 'in_progress' && !interimNotes?.trim()) {
@@ -305,7 +305,7 @@ export class ConsultationService {
     }
 
     if (consultation[0].doctorId !== doctorId) {
-      throw new ValidationError('You can only update your own consultations');
+      throw new AuthorizationError('You can only update your own consultations');
     }
 
     const [appointment] = await db
@@ -368,7 +368,7 @@ export class ConsultationService {
         ? `${consultation.doctor.user.profile.firstName} ${consultation.doctor.user.profile.lastName}`
         : 'Unknown Doctor',
       doctorSpecialty: consultation.doctor.specialty,
-      notesPreview: consultation.finalNotes.length > 200 
+      notesPreview: consultation.finalNotes.length > 200
         ? consultation.finalNotes.substring(0, 200) + '...'
         : consultation.finalNotes,
       createdAt: consultation.createdAt,

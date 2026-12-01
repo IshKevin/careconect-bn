@@ -29,6 +29,11 @@ export class AppointmentService {
       throw new NotFoundError('Doctor profile');
     }
 
+    const availableSlots = await this.getAvailableTimeSlots(doctor.doctorId, data.scheduledDate);
+    if (!availableSlots.includes(data.scheduledTime)) {
+      throw new ConflictError('Selected time slot is not available');
+    }
+
     return this.bookAppointment(data.patientId, {
       doctorId: doctor.doctorId,
       appointmentType: data.appointmentType,
@@ -417,12 +422,8 @@ export class AppointmentService {
     const hasChangedSlot =
       appointment.scheduledDate !== data.scheduledDate || appointment.scheduledTime !== data.scheduledTime;
     if (hasChangedSlot) {
-      const isAvailable = await this.checkTimeSlotAvailability(
-        appointment.doctorId,
-        data.scheduledDate,
-        data.scheduledTime,
-      );
-      if (!isAvailable) {
+      const availableSlots = await this.getAvailableTimeSlots(appointment.doctorId, data.scheduledDate);
+      if (!availableSlots.includes(data.scheduledTime)) {
         throw new ConflictError('New time slot is not available');
       }
     }

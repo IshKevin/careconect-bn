@@ -154,43 +154,32 @@ Base Path: `/appointments`
 ```json
 {
   "doctorId": "uuid-of-doctor",
-  "startTime": "2026-03-10T09:00:00Z",
-  "endTime": "2026-03-10T09:30:00Z",
-  "type": "video", // "video" or "in-person"
-  "reason": "Chest pain"
-}
-```
-**Response (201 Created)**:
-```json
-{
-  "appointmentId": "uuid",
-  "status": "scheduled",
-  "startTime": "2026-03-10T09:00:00Z"
+  "appointmentType": "consultation",
+  "scheduledDate": "2026-03-10",
+  "scheduledTime": "09:00:00"
 }
 ```
 
-### 4.2 List My Appointments
-**GET** `/appointments/my-appointments?status=scheduled`
-**Response (200 OK)**:
-```json
-[
-  {
-    "appointmentId": "uuid",
-    "doctor": { "firstName": "Alice", "specialty": "Cardiology" },
-    "startTime": "2026-03-10T09:00:00Z",
-    "status": "scheduled"
-  }
-]
-```
-
-### 4.3 Cancel Appointment
-**PUT** `/appointments/:id/cancel`
-**Request Body**:
+### 4.2 Doctor Books for a Patient
+**POST** `/appointments/doctor-book` (doctor)
+The doctor identity is taken from the authenticated account, not the request body.
 ```json
 {
-  "reason": "Something came up"
+  "patientId": "uuid-of-patient",
+  "appointmentType": "consultation",
+  "scheduledDate": "2026-03-10",
+  "scheduledTime": "09:00:00"
 }
 ```
+The patient must be a registered patient and the requested time slot must be available.
+
+### 4.3 Doctor Appointment Management
+- Patients can list their bookings with **GET** `/appointments/my-appointments`, reschedule with **PUT** `/appointments/:appointmentId/reschedule`, and cancel with **PUT** `/appointments/:appointmentId/cancel`.
+- **GET** `/appointments/doctor-appointments` lists the authenticated doctor's appointments.
+- **PUT** `/appointments/:appointmentId/doctor-reschedule` with `scheduledDate` and `scheduledTime` reschedules an owned appointment.
+- **PUT** `/appointments/:appointmentId/status` with `appointmentStatus` updates an owned appointment (`confirmed`, `in_progress`, `completed`, `cancelled`, or `no_show`, subject to valid status transitions).
+
+Doctor cancellation changes the status to `cancelled`; the appointment record is retained.
 
 ## 5. Doctor Availability
 Base Path: `/schedule`
@@ -223,21 +212,23 @@ Base Path: `/consultation`
 ```json
 {
   "appointmentId": "uuid",
-  "diagnosis": "Acute Bronchitis",
-  "symptoms": ["Cough", "Fever"],
-  "prescription": "Amoxicillin 500mg",
-  "notes": "Patient should rest for 3 days."
+  "interimNotes": "Observations and actions during an in-progress appointment."
 }
 ```
+Use `interimNotes` while the appointment is `in_progress`, or `finalNotes` after it is `completed`. Existing `notes` requests remain an alias for `finalNotes`.
 
-### 6.2 Get Consultation Details
+### 6.2 Update Consultation Notes (Doctor)
+**PATCH** `/consultation/consultations/:consultationId`
+Send `interimNotes` while the appointment is in progress, or `finalNotes` after completion.
+
+### 6.3 Get Consultation Details
 **GET** `/consultation/consultations/:id`
 **Response (200 OK)**:
 ```json
 {
   "consultationId": "uuid",
-  "diagnosis": "Acute Bronchitis",
-  "notes": "...",
+  "interimNotes": "...",
+  "finalNotes": "...",
   "doctor": { "firstName": "Alice" },
   "createdAt": "2026-03-10T10:00:00Z"
 }

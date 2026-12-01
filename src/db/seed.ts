@@ -78,7 +78,7 @@ const run = async (): Promise<void> => {
       appointmentId: appointment.appointmentId,
       patientId: patientUserId,
       doctorId: doctor.doctorId,
-      notes: 'Seeded test consultation.',
+      finalNotes: 'Seeded test consultation.',
     })
     .returning();
 
