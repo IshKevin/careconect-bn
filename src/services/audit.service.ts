@@ -2,7 +2,7 @@ import { and, desc, eq, gte, lt, sql, type SQL } from 'drizzle-orm';
 import { db } from '../config/database';
 import { auditLogs } from '../db/schemas/audit-logs';
 
-interface AuditLogQuery {
+export interface AuditLogQuery {
   page?: unknown;
   limit?: unknown;
   startDate?: unknown;
