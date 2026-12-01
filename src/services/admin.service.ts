@@ -6,6 +6,8 @@ import { sql, eq } from 'drizzle-orm';
 import { v4 as uuidv4 } from 'uuid';
 import { UserService } from './user.service';
 import { listAuditEvents } from './audit.service';
+import { updateUserSchema } from '../db/schemas/users';
+import { ValidationError } from '../utils/errors';
 
 const userService = new UserService();
 
@@ -26,8 +28,15 @@ export const getUser = async (userId: string) => {
     return userService.getUserProfile(userId);
 };
 
-export const updateUser = async (userId: string, data: any) => {
-    return userService.updateUserProfile(userId, data);
+export const updateUser = async (userId: string, data: unknown) => {
+    const parsed = updateUserSchema.strict().safeParse(data);
+    if (!parsed.success) {
+        throw new ValidationError(
+            'Invalid user update',
+            parsed.error.issues.map((issue) => ({ field: issue.path.join('.'), message: issue.message }))
+        );
+    }
+    return userService.updateUserProfile(userId, parsed.data);
 };
 
 export const updateUserStatus = async (userId: string, status: string) => {

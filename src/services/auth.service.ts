@@ -132,6 +132,9 @@ export class AuthService {
         ? {
           firstName: profile[0].firstName,
           lastName: profile[0].lastName,
+          dateOfBirth: profile[0].dateOfBirth,
+          gender: profile[0].gender,
+          address: profile[0].address,
         }
         : undefined,
     };
@@ -232,6 +235,9 @@ export class AuthService {
       profile: {
         firstName: profile[0].firstName,
         lastName: profile[0].lastName,
+        dateOfBirth: profile[0].dateOfBirth,
+        gender: profile[0].gender,
+        address: profile[0].address,
       },
     };
   }

@@ -10,7 +10,10 @@ import {
   CreateUserByAdmin,
   UserType,
   AccountStatus,
+  updateUserRoleSchema,
+  updateUserSchema,
 } from '../db/schemas/users';
+import { AuthorizationError } from '../utils/errors';
 
 // Define the AppError interface
 interface AppError extends Error {
@@ -214,6 +217,25 @@ export class UserController {
         throw new ValidationError('Invalid phone number format');
       }
 
+      if (updateData.dateOfBirth !== undefined && updateData.dateOfBirth !== null) {
+        const dateOfBirth = new Date(`${updateData.dateOfBirth}T00:00:00.000Z`);
+        if (
+          Number.isNaN(dateOfBirth.getTime()) ||
+          dateOfBirth.toISOString().slice(0, 10) !== updateData.dateOfBirth ||
+          dateOfBirth > new Date()
+        ) {
+          throw new ValidationError('Date of birth must be a valid date in the past');
+        }
+      }
+
+      if (updateData.gender !== undefined && updateData.gender !== null && !['male', 'female', 'other'].includes(updateData.gender)) {
+        throw new ValidationError('Invalid gender');
+      }
+
+      if (updateData.address !== undefined && updateData.address !== null && updateData.address.length > 1000) {
+        throw new ValidationError('Address is too long');
+      }
+
       const user = await this.userService.updateMe(userId, updateData);
 
       res.status(200).json({
@@ -300,7 +322,14 @@ export class UserController {
   updateUserProfile = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { userId } = req.params;
-      const updateData: UpdateUser = req.body;
+      const parsed = updateUserSchema.strict().safeParse(req.body);
+      if (!parsed.success) {
+        throw new ValidationError(
+          'Invalid user profile update',
+          parsed.error.issues.map((issue) => ({ field: issue.path.join('.'), message: issue.message }))
+        );
+      }
+      const updateData: UpdateUser = parsed.data;
 
       if (!userId) {
         throw new ValidationError('User ID parameter is required');
@@ -329,6 +358,42 @@ export class UserController {
       res.status(200).json({
         success: true,
         message: 'User profile updated successfully',
+        data: user,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  // Change a user's role (admin only; elevated roles are restricted in the service).
+  updateUserRole = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { userId } = req.params;
+      const parsed = updateUserRoleSchema.safeParse(req.body);
+
+      if (!userId || !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/.test(userId)) {
+        throw new ValidationError('Invalid user ID format');
+      }
+      if (!parsed.success) {
+        throw new ValidationError(
+          'Invalid role update',
+          parsed.error.issues.map((issue) => ({ field: issue.path.join('.'), message: issue.message }))
+        );
+      }
+      if (!req.user) {
+        throw new ValidationError('Authenticated user is required');
+      }
+
+      const user = await this.userService.updateUserRole(
+        userId,
+        req.user.userId,
+        req.user.userType,
+        parsed.data
+      );
+
+      res.status(200).json({
+        success: true,
+        message: 'User role updated successfully',
         data: user,
       });
     } catch (error) {
@@ -438,6 +503,17 @@ export class UserController {
 
       if (!userData.userType || !['patient', 'doctor', 'admin', 'super_admin'].includes(userData.userType)) {
         throw new ValidationError('Valid user type is required');
+      }
+
+      if (userData.userType === 'doctor') {
+        throw new ValidationError('Create doctor accounts through Doctor Management with license and specialty details');
+      }
+
+      if (
+        ['admin', 'super_admin'].includes(userData.userType) &&
+        req.user?.userType !== 'super_admin'
+      ) {
+        throw new AuthorizationError('Only super admins can create admin accounts');
       }
 
       if (!userData.firstName || userData.firstName.trim().length === 0) {

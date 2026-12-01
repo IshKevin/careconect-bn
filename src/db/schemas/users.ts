@@ -119,6 +119,9 @@ export const updateUserProfileSchema = z.object({
   phoneNumber: z.string().regex(/^\+250\d{9}$/, 'Phone number must be in format +250XXXXXXXXX').optional(),
   firstName: z.string().min(1, 'First name is required').max(100, 'First name too long').optional(),
   lastName: z.string().min(1, 'Last name is required').max(100, 'Last name too long').optional(),
+  dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  gender: z.enum(['male', 'female', 'other']).nullable().optional(),
+  address: z.string().max(1000, 'Address too long').nullable().optional(),
 });
 
 // Admin user management schemas
@@ -135,6 +138,27 @@ export const createUserByAdminSchema = z.object({
 export const updateUserStatusSchema = z.object({
   accountStatus: z.enum(['active', 'inactive', 'suspended', 'pending_verification']),
   reason: z.string().optional(),
+});
+
+export const updateUserRoleSchema = z.object({
+  userType: z.enum(['patient', 'doctor', 'admin', 'super_admin', 'sponsor']),
+  medicalLicenseNumber: z.string().trim().min(1).max(50).optional(),
+  specialty: z.string().trim().min(1).max(100).optional(),
+}).superRefine((data, context) => {
+  const hasLicense = data.medicalLicenseNumber !== undefined;
+  const hasSpecialty = data.specialty !== undefined;
+  if (hasLicense !== hasSpecialty) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Medical license number and specialty must be provided together',
+    });
+  }
+  if (data.userType !== 'doctor' && (hasLicense || hasSpecialty)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Doctor details are only valid when assigning the doctor role',
+    });
+  }
 });
 
 // User filters for queries
@@ -163,6 +187,9 @@ export const userWithProfileSchema = z.object({
   profile: z.object({
     firstName: z.string(),
     lastName: z.string(),
+    dateOfBirth: z.string().nullable().optional(),
+    gender: z.string().nullable().optional(),
+    address: z.string().nullable().optional(),
   }).optional(),
 });
 
@@ -201,6 +228,7 @@ export type PhoneVerificationConfirm = z.infer<typeof phoneVerificationConfirmSc
 export type UpdateUserProfile = z.infer<typeof updateUserProfileSchema>;
 export type CreateUserByAdmin = z.infer<typeof createUserByAdminSchema>;
 export type UpdateUserStatus = z.infer<typeof updateUserStatusSchema>;
+export type UpdateUserRole = z.infer<typeof updateUserRoleSchema>;
 export type UserFilters = z.infer<typeof userFiltersSchema>;
 export type UserWithProfile = z.infer<typeof userWithProfileSchema>;
 export type SecurityLog = z.infer<typeof securityLogSchema>;

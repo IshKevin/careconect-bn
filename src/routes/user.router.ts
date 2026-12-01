@@ -34,6 +34,7 @@ router.get('/stats', requireAuth, requireAdmin, userController.getUserStats.bind
 // Specific user management (admin)
 router.get('/:userId/profile', requireAuth, requireAdmin, userController.getUserProfile.bind(userController));
 router.put('/:userId/profile', requireAuth, requireAdmin, auditActivity, userController.updateUserProfile.bind(userController));
+router.patch('/:userId/role', requireAuth, requireAdmin, auditActivity, userController.updateUserRole.bind(userController));
 router.put('/:userId/status', requireAuth, requireAdmin, auditActivity, userController.updateUserStatus.bind(userController));
 router.post('/:userId/unlock', requireAuth, requireAdmin, auditActivity, userController.unlockUser.bind(userController));
 router.post('/:userId/reset-password', requireAuth, requireSuperAdmin, auditActivity, userController.resetUserPassword.bind(userController));

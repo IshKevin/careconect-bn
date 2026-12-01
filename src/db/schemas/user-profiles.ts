@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, timestamp } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, timestamp, date, text } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { createSelectSchema } from 'drizzle-zod';
 import { z } from 'zod';
@@ -10,6 +10,9 @@ export const userProfiles = pgTable('user_profiles', {
   userId: uuid('user_id').references(() => users.userId, { onDelete: 'cascade' }).unique().notNull(),
   firstName: varchar('first_name', { length: 100 }).notNull(),
   lastName: varchar('last_name', { length: 100 }).notNull(),
+  dateOfBirth: date('date_of_birth', { mode: 'string' }),
+  gender: varchar('gender', { length: 20 }),
+  address: text('address'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -31,6 +34,9 @@ export const insertUserProfileSchema = z.object({
   userId: z.string().uuid('Invalid user ID format'),
   firstName: z.string().min(1, 'First name is required').max(100, 'First name too long'),
   lastName: z.string().min(1, 'Last name is required').max(100, 'Last name too long'),
+  dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  gender: z.enum(['male', 'female', 'other']).nullable().optional(),
+  address: z.string().max(1000, 'Address too long').nullable().optional(),
   createdAt: z.date().optional(),
   updatedAt: z.date().optional(),
 });
@@ -39,12 +45,18 @@ export const insertUserProfileSchema = z.object({
 export const updateUserProfileSchema = z.object({
   firstName: z.string().min(1, 'First name is required').max(100, 'First name too long').optional(),
   lastName: z.string().min(1, 'Last name is required').max(100, 'Last name too long').optional(),
+  dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  gender: z.enum(['male', 'female', 'other']).nullable().optional(),
+  address: z.string().max(1000, 'Address too long').nullable().optional(),
 });
 
 // Additional schemas for profile management
 export const createProfileSchema = z.object({
   firstName: z.string().min(1, 'First name is required').max(100, 'First name too long'),
   lastName: z.string().min(1, 'Last name is required').max(100, 'Last name too long'),
+  dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  gender: z.enum(['male', 'female', 'other']).nullable().optional(),
+  address: z.string().max(1000, 'Address too long').nullable().optional(),
 });
 
 export const profileSearchSchema = z.object({
@@ -60,6 +72,9 @@ export const fullUserProfileSchema = z.object({
   userId: z.string().uuid(),
   firstName: z.string(),
   lastName: z.string(),
+  dateOfBirth: z.string().nullable().optional(),
+  gender: z.string().nullable().optional(),
+  address: z.string().nullable().optional(),
   createdAt: z.date(),
   updatedAt: z.date(),
   user: z.object({

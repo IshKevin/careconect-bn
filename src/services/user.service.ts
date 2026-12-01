@@ -3,17 +3,18 @@ import { eq, and, like, or, sql } from 'drizzle-orm';
 import { db } from '../config/database';
 import { users } from '../db/schemas/users';
 import { userProfiles } from '../db/schemas/user-profiles';
+import { doctors, specialties } from '../db/schemas/doctors';
+import { patients } from '../db/schemas/patients';
 import {
   UserFilters,
   UpdateUser,
   UpdateUserStatus,
+  UpdateUserRole,
   UserWithProfile,
   CreateUserByAdmin,
-} from '../db/schemas/users';
-import {
   UpdateUserProfile,
-} from '../db/schemas/user-profiles';
-import { NotFoundError, ConflictError, ValidationError } from '../utils/errors';
+} from '../db/schemas/users';
+import { NotFoundError, ConflictError, ValidationError, AuthorizationError } from '../utils/errors';
 import * as bcrypt from 'bcrypt';
 import { config } from '../config/env';
 import { v4 as uuidv4 } from 'uuid';
@@ -62,14 +63,17 @@ export class UserService {
         ? {
             firstName: profile[0].firstName,
             lastName: profile[0].lastName,
+            dateOfBirth: profile[0].dateOfBirth,
+            gender: profile[0].gender,
+            address: profile[0].address,
           }
         : undefined,
     };
   }
 
   // Update current user profile
-  async updateMe(userId: string, data: UpdateUserProfile & { email?: string; phoneNumber?: string }): Promise<UserWithProfile> {
-    const { email, phoneNumber, firstName, lastName } = data;
+  async updateMe(userId: string, data: UpdateUserProfile): Promise<UserWithProfile> {
+    const { email, phoneNumber, firstName, lastName, dateOfBirth, gender, address } = data;
 
     // Check if email is being updated and if it's already taken
     if (email) {
@@ -110,7 +114,15 @@ export class UserService {
     }
 
     // Update profile info
-    if (firstName || lastName) {
+    const profileUpdates = {
+      ...(firstName !== undefined && { firstName }),
+      ...(lastName !== undefined && { lastName }),
+      ...(dateOfBirth !== undefined && { dateOfBirth }),
+      ...(gender !== undefined && { gender }),
+      ...(address !== undefined && { address }),
+    };
+
+    if (Object.keys(profileUpdates).length > 0) {
       const existingProfile = await db
         .select()
         .from(userProfiles)
@@ -121,8 +133,7 @@ export class UserService {
         await db
           .update(userProfiles)
           .set({
-            ...(firstName && { firstName }),
-            ...(lastName && { lastName }),
+            ...profileUpdates,
             updatedAt: new Date(),
           })
           .where(eq(userProfiles.userId, userId));
@@ -131,8 +142,11 @@ export class UserService {
         await db.insert(userProfiles).values({
           profileId: uuidv4(),
           userId,
-          firstName: firstName || '',
-          lastName: lastName || '',
+          firstName: firstName ?? '',
+          lastName: lastName ?? '',
+          dateOfBirth: dateOfBirth ?? null,
+          gender: gender ?? null,
+          address: address ?? null,
           createdAt: new Date(),
           updatedAt: new Date(),
         });
@@ -213,6 +227,131 @@ export class UserService {
         updatedAt: new Date(),
       })
       .where(eq(users.userId, userId));
+
+    return this.getMe(userId);
+  }
+
+  async updateUserRole(
+    userId: string,
+    actorId: string,
+    actorRole: string,
+    data: UpdateUserRole
+  ): Promise<UserWithProfile> {
+    if (userId === actorId) {
+      throw new AuthorizationError('You cannot change your own role');
+    }
+
+    await db.transaction(async (tx) => {
+      const [target] = await tx
+        .select({ userId: users.userId, userType: users.userType })
+        .from(users)
+        .where(eq(users.userId, userId))
+        .limit(1);
+
+      if (!target) {
+        throw new NotFoundError('User');
+      }
+
+      const elevatedRoles = ['admin', 'super_admin'];
+      if (
+        actorRole !== 'super_admin' &&
+        (elevatedRoles.includes(target.userType) || elevatedRoles.includes(data.userType))
+      ) {
+        throw new AuthorizationError('Only super admins can change admin or super admin roles');
+      }
+
+      if (data.userType === 'doctor') {
+        const [doctor] = await tx
+          .select()
+          .from(doctors)
+          .where(eq(doctors.userId, userId))
+          .limit(1);
+
+        if (doctor) {
+          if (data.medicalLicenseNumber && data.specialty) {
+            if (!specialties.some((specialty) => specialty === data.specialty)) {
+              throw new ValidationError('Invalid doctor specialty');
+            }
+
+            const [licenseOwner] = await tx
+              .select({ userId: doctors.userId })
+              .from(doctors)
+              .where(and(
+                eq(doctors.medicalLicenseNumber, data.medicalLicenseNumber),
+                sql`${doctors.userId} != ${userId}`
+              ))
+              .limit(1);
+            if (licenseOwner) {
+              throw new ConflictError('Medical license number is already in use');
+            }
+
+            await tx
+              .update(doctors)
+              .set({
+                medicalLicenseNumber: data.medicalLicenseNumber,
+                specialty: data.specialty,
+                isActive: true,
+                updatedAt: new Date(),
+              })
+              .where(eq(doctors.userId, userId));
+          } else {
+            await tx
+              .update(doctors)
+              .set({ isActive: true, updatedAt: new Date() })
+              .where(eq(doctors.userId, userId));
+          }
+        } else {
+          if (!data.medicalLicenseNumber || !data.specialty) {
+            throw new ValidationError('Medical license number and specialty are required for doctor role');
+          }
+          if (!specialties.some((specialty) => specialty === data.specialty)) {
+            throw new ValidationError('Invalid doctor specialty');
+          }
+
+          const [licenseOwner] = await tx
+            .select({ userId: doctors.userId })
+            .from(doctors)
+            .where(eq(doctors.medicalLicenseNumber, data.medicalLicenseNumber))
+            .limit(1);
+          if (licenseOwner) {
+            throw new ConflictError('Medical license number is already in use');
+          }
+
+          await tx.insert(doctors).values({
+            userId,
+            medicalLicenseNumber: data.medicalLicenseNumber,
+            specialty: data.specialty,
+            consultationFee: '0.00',
+            isActive: true,
+          });
+        }
+      } else if (target.userType === 'doctor') {
+        await tx
+          .update(doctors)
+          .set({ isActive: false, updatedAt: new Date() })
+          .where(eq(doctors.userId, userId));
+      }
+
+      if (data.userType === 'patient') {
+        const [patient] = await tx
+          .select({ patientId: patients.patientId })
+          .from(patients)
+          .where(eq(patients.userId, userId))
+          .limit(1);
+
+        if (!patient) {
+          await tx.insert(patients).values({
+            userId,
+            medicalRecordNumber: `MRN-${userId.toUpperCase()}`,
+          });
+        }
+      }
+
+      await tx
+        .update(users)
+        .set({ userType: data.userType, updatedAt: new Date() })
+        .where(eq(users.userId, userId));
+    });
 
     return this.getMe(userId);
   }
