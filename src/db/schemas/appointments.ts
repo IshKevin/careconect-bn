@@ -138,6 +138,10 @@ export const bookAppointmentSchema = z.object({
   scheduledTime: z.string().regex(timeRegex, 'Time must be in HH:MM:SS format'),
 });
 
+export const doctorBookAppointmentSchema = bookAppointmentSchema
+  .omit({ doctorId: true })
+  .extend({ patientId: z.string().uuid('Invalid patient ID') });
+
 // Appointment filters for queries
 export const appointmentFiltersSchema = z.object({
   patientId: z.string().uuid().optional(),
@@ -176,6 +180,7 @@ export type InsertAppointment = z.infer<typeof insertAppointmentSchema>;
 export type UpdateAppointment = z.infer<typeof updateAppointmentSchema>;
 export type AppointmentWithDetails = z.infer<typeof appointmentWithDetailsSchema>;
 export type BookAppointmentRequest = z.infer<typeof bookAppointmentSchema>;
+export type DoctorBookAppointmentRequest = z.infer<typeof doctorBookAppointmentSchema>;
 export type AppointmentFilters = z.infer<typeof appointmentFiltersSchema>;
 export type RescheduleAppointmentRequest = z.infer<typeof rescheduleAppointmentSchema>;
 export type UpdateAppointmentStatusRequest = z.infer<typeof updateAppointmentStatusSchema>;

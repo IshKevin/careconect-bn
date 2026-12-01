@@ -12,7 +12,8 @@ export const consultations = pgTable('consultations', {
   appointmentId: uuid('appointment_id').references(() => appointments.appointmentId, { onDelete: 'cascade' }).unique().notNull(),
   patientId: uuid('patient_id').references(() => users.userId, { onDelete: 'restrict' }).notNull(),
   doctorId: uuid('doctor_id').references(() => doctors.doctorId, { onDelete: 'restrict' }).notNull(),
-  notes: text('notes').notNull(),
+  finalNotes: text('notes').notNull(),
+  interimNotes: text('interim_notes'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -42,14 +43,20 @@ export const insertConsultationSchema = z.object({
   appointmentId: z.string().uuid('Invalid appointment ID format'),
   patientId: z.string().uuid('Invalid patient ID format'),
   doctorId: z.string().uuid('Invalid doctor ID format'),
-  notes: z.string().min(1, 'Consultation notes are required').max(10000, 'Notes too long'),
+  finalNotes: z.string().max(10000, 'Notes too long').optional(),
+  interimNotes: z.string().max(10000, 'Notes too long').optional(),
   createdAt: z.date().optional(),
   updatedAt: z.date().optional(),
+}).refine((data) => Boolean(data.finalNotes?.trim() || data.interimNotes?.trim()), {
+  message: 'Interim or final notes are required',
 });
 
 // Update schema
 export const updateConsultationSchema = z.object({
-  notes: z.string().min(1, 'Consultation notes are required').max(10000, 'Notes too long').optional(),
+  finalNotes: z.string().min(1, 'Final notes are required').max(10000, 'Notes too long').optional(),
+  interimNotes: z.string().min(1, 'Interim notes are required').max(10000, 'Notes too long').optional(),
+}).refine((data) => data.finalNotes !== undefined || data.interimNotes !== undefined, {
+  message: 'At least one notes field is required',
 });
 
 // Consultation with appointment and patient/doctor details
@@ -59,6 +66,8 @@ export const consultationWithDetailsSchema = z.object({
   patientId: z.string().uuid(),
   doctorId: z.string().uuid(),
   notes: z.string(),
+  finalNotes: z.string(),
+  interimNotes: z.string().nullable(),
   createdAt: z.date(),
   updatedAt: z.date(),
   appointment: z.object({
@@ -92,7 +101,10 @@ export const consultationWithDetailsSchema = z.object({
 // Create consultation request schema
 export const createConsultationSchema = z.object({
   appointmentId: z.string().uuid('Invalid appointment ID'),
-  notes: z.string().min(1, 'Consultation notes are required').max(10000, 'Notes too long'),
+  finalNotes: z.string().min(1, 'Final notes are required').max(10000, 'Notes too long').optional(),
+  interimNotes: z.string().min(1, 'Interim notes are required').max(10000, 'Notes too long').optional(),
+}).refine((data) => Boolean(data.finalNotes?.trim() || data.interimNotes?.trim()), {
+  message: 'Interim or final notes are required',
 });
 
 // Consultation filters for queries
@@ -122,7 +134,7 @@ export const consultationSummarySchema = z.object({
 
 // Additional schemas for specific operations
 export const consultationNotesUpdateSchema = z.object({
-  notes: z.string().min(1, 'Consultation notes are required').max(10000, 'Notes too long'),
+  finalNotes: z.string().min(1, 'Final notes are required').max(10000, 'Notes too long'),
 });
 
 // Consultation search schema

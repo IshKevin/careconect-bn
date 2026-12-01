@@ -137,7 +137,7 @@ export class InvoiceService {
         doctorSpecialty: doctors.specialty,
         doctorConsultationFee: doctors.consultationFee,
         // Consultation info
-        consultationNotes: consultations.notes,
+        consultationNotes: consultations.finalNotes,
         appointmentId: consultations.appointmentId,
       })
       .from(invoices)
@@ -267,7 +267,7 @@ export class InvoiceService {
         doctorSpecialty: doctors.specialty,
         doctorConsultationFee: doctors.consultationFee,
         // Consultation info
-        consultationNotes: consultations.notes,
+        consultationNotes: consultations.finalNotes,
         appointmentId: consultations.appointmentId,
       })
       .from(invoices)

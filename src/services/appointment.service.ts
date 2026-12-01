@@ -6,15 +6,36 @@ import {
   AppointmentFilters,
   UpdateAppointment,
   BookAppointmentRequest,
+  DoctorBookAppointmentRequest,
   AppointmentWithDetails,
   UpdateAppointmentStatusRequest,
   RescheduleAppointmentRequest,
   CheckAvailabilityRequest,
 } from '../db/schemas/appointments';
-import { NotFoundError, ConflictError, ValidationError } from '../utils/errors';
+import { NotFoundError, ConflictError, ValidationError, AuthorizationError } from '../utils/errors';
 import { v4 as uuidv4 } from 'uuid';
 
 export class AppointmentService {
+  // Book an appointment for a patient under the authenticated doctor's own profile.
+  async bookAppointmentForDoctor(userId: string, data: DoctorBookAppointmentRequest): Promise<AppointmentWithDetails> {
+    const [doctor] = await db
+      .select({ doctorId: doctors.doctorId })
+      .from(doctors)
+      .where(eq(doctors.userId, userId))
+      .limit(1);
+
+    if (!doctor) {
+      throw new NotFoundError('Doctor profile');
+    }
+
+    return this.bookAppointment(data.patientId, {
+      doctorId: doctor.doctorId,
+      appointmentType: data.appointmentType,
+      scheduledDate: data.scheduledDate,
+      scheduledTime: data.scheduledTime,
+    });
+  }
+
   // Book appointment (patient)
   async bookAppointment(patientId: string, data: BookAppointmentRequest): Promise<AppointmentWithDetails> {
     const { doctorId, appointmentType, scheduledDate, scheduledTime } = data;
@@ -352,6 +373,95 @@ export class AppointmentService {
       .where(eq(appointments.appointmentId, appointmentId));
 
     return this.getAppointment(appointmentId);
+  }
+
+  async updateDoctorAppointmentStatus(
+    appointmentId: string,
+    userId: string,
+    data: UpdateAppointmentStatusRequest,
+  ): Promise<AppointmentWithDetails> {
+    const appointment = await this.getDoctorOwnedAppointment(appointmentId, userId);
+    const allowedTransitions: Record<string, string[]> = {
+      scheduled: ['confirmed', 'in_progress', 'cancelled', 'no_show'],
+      confirmed: ['in_progress', 'cancelled', 'no_show'],
+      in_progress: ['completed', 'cancelled'],
+      rescheduled: ['confirmed', 'in_progress', 'cancelled', 'no_show'],
+      completed: [],
+      cancelled: [],
+      no_show: [],
+    };
+
+    if (!allowedTransitions[appointment.appointmentStatus]?.includes(data.appointmentStatus)) {
+      throw new ValidationError(`Cannot change an appointment from ${appointment.appointmentStatus} to ${data.appointmentStatus}`);
+    }
+
+    await db
+      .update(appointments)
+      .set({ appointmentStatus: data.appointmentStatus, updatedAt: new Date() })
+      .where(eq(appointments.appointmentId, appointmentId));
+
+    return this.getAppointment(appointmentId);
+  }
+
+  async rescheduleDoctorAppointment(
+    appointmentId: string,
+    userId: string,
+    data: RescheduleAppointmentRequest,
+  ): Promise<AppointmentWithDetails> {
+    const appointment = await this.getDoctorOwnedAppointment(appointmentId, userId);
+    if (!['scheduled', 'confirmed', 'rescheduled'].includes(appointment.appointmentStatus)) {
+      throw new ValidationError('Only scheduled appointments can be rescheduled');
+    }
+
+    const hasChangedSlot =
+      appointment.scheduledDate !== data.scheduledDate || appointment.scheduledTime !== data.scheduledTime;
+    if (hasChangedSlot) {
+      const isAvailable = await this.checkTimeSlotAvailability(
+        appointment.doctorId,
+        data.scheduledDate,
+        data.scheduledTime,
+      );
+      if (!isAvailable) {
+        throw new ConflictError('New time slot is not available');
+      }
+    }
+
+    await db
+      .update(appointments)
+      .set({
+        scheduledDate: data.scheduledDate,
+        scheduledTime: data.scheduledTime,
+        appointmentStatus: 'rescheduled',
+        updatedAt: new Date(),
+      })
+      .where(eq(appointments.appointmentId, appointmentId));
+
+    return this.getAppointment(appointmentId);
+  }
+
+  private async getDoctorOwnedAppointment(appointmentId: string, userId: string) {
+    const [doctor] = await db
+      .select({ doctorId: doctors.doctorId })
+      .from(doctors)
+      .where(eq(doctors.userId, userId))
+      .limit(1);
+    if (!doctor) {
+      throw new NotFoundError('Doctor profile');
+    }
+
+    const [appointment] = await db
+      .select()
+      .from(appointments)
+      .where(eq(appointments.appointmentId, appointmentId))
+      .limit(1);
+    if (!appointment) {
+      throw new NotFoundError('Appointment');
+    }
+    if (appointment.doctorId !== doctor.doctorId) {
+      throw new AuthorizationError('You can only manage your own appointments');
+    }
+
+    return appointment;
   }
 
   // Reschedule appointment
