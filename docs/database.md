@@ -95,16 +95,11 @@
 
 **audit_logs** (Comprehensive audit trail)
 - log_id (UUID, Primary Key)
-- user_id (UUID, Foreign Key to users)
+- user_id (UUID, nullable Foreign Key to users; set null when the user is deleted)
 - action (VARCHAR)
-- resource_type (VARCHAR)
-- resource_id (VARCHAR)
-- old_values (JSONB)
-- new_values (JSONB)
-- ip_address (INET)
-- user_agent (TEXT)
+- details (JSONB; outcome and HTTP status for tracked actions)
+- ip_address (VARCHAR)
 - timestamp (TIMESTAMP)
-- severity (ENUM: low, medium, high, critical)
 
 ---
 
@@ -1190,14 +1185,13 @@ CREATE INDEX idx_diagnoses_code ON diagnoses(diagnosis_code);
 - Encrypted fields marked with "Encrypted" notation
 
 **Audit Logging:**
-- All data modifications logged in audit_logs table
-- Includes old and new values for change tracking
-- IP address and user agent tracking for security
+- Successful sign-ins, registrations, logouts, and admin write requests are recorded in audit_logs
+- Admin write entries include the outcome and HTTP status; request bodies are not stored
+- IP address is recorded for security review
 
 ### Database Partitioning Strategy
 
 **Time-based Partitioning:**
-- audit_logs: Monthly partitions
 - analytics_events: Monthly partitions  
 - api_usage_logs: Monthly partitions
 - system_metrics: Daily partitions

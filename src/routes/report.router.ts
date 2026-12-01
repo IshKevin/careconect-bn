@@ -2,9 +2,10 @@ import { Router } from 'express';
 import * as ReportController from '../controllers/report.controller';
 import { requireAuth } from '../middleware/authMiddleware';
 import { requireRole } from '../middleware/roleMiddleware';
+import { auditActivity } from '../middleware/auditMiddleware';
 
 const router = Router();
-const adminOnly = [requireAuth, requireRole(['admin'])];
+const adminOnly = [requireAuth, requireRole(['admin']), auditActivity];
 
 router.get('/admin/metrics/overview', adminOnly, ReportController.getOverviewMetrics);
 router.get('/admin/activity/logs', adminOnly, ReportController.getActivityLogs);

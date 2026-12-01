@@ -208,3 +208,5 @@ export type { ReconciliationRun } from './reconciliation';
 
 export { systemSettings } from './system-settings';
 export type { SystemSettingsRow } from './system-settings';
+export { auditLogs } from './audit-logs';
+export type { AuditLog } from './audit-logs';

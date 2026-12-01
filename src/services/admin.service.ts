@@ -5,6 +5,7 @@ import { invoices } from '../db/schemas/invoices';
 import { sql, eq } from 'drizzle-orm';
 import { v4 as uuidv4 } from 'uuid';
 import { UserService } from './user.service';
+import { listAuditEvents } from './audit.service';
 
 const userService = new UserService();
 
@@ -91,10 +92,7 @@ export const getSystemMetrics = async () => {
     };
 };
 
-// No audit table present; return empty list with pagination
-export const getAuditLogs = async (_query: any) => {
-    return { logs: [], pagination: { page: 1, limit: 10, count: 0 } };
-};
+export const getAuditLogs = listAuditEvents;
 
 export const triggerReportGeneration = async (_payload: any) => {
     return { jobId: uuidv4(), status: 'queued', queuedAt: new Date().toISOString() };

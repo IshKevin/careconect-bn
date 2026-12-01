@@ -3,6 +3,7 @@ import { users } from '../db/schemas/users';
 import { appointments } from '../db/schemas/appointments';
 import { invoices } from '../db/schemas/invoices';
 import { eq, and, gte, lte, sql } from 'drizzle-orm';
+import { listAuditEvents } from './audit.service';
 
 export const getOverviewMetrics = async () => {
     const [totalUsers, totalAppointments, totalInvoices, paidInvoices, scheduledAppointments, completedAppointments] = await Promise.all([
@@ -35,10 +36,7 @@ export const getOverviewMetrics = async () => {
     };
 };
 
-export const getActivityLogs = async (_query: any) => {
-    // No audit table in schema; return empty list with pagination
-    return { logs: [], pagination: { page: 1, limit: 10, count: 0 } };
-};
+export const getActivityLogs = listAuditEvents;
 
 type TrendQuery = { startDate?: string; endDate?: string; groupBy?: 'day' | 'week' | 'month' };
 

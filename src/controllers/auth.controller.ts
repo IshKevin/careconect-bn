@@ -8,6 +8,8 @@ import {
   resetPasswordConfirmSchema,
 } from '../db/schemas/users';
 import { z, ZodIssue } from 'zod';
+import { logger } from '../config/logger';
+import { finishAuditEvent, recordAuditEvent } from '../services/audit.service';
 
 // Define the expected error shape for validation errors
 interface ValidationErrorItem {
@@ -56,6 +58,7 @@ export class AuthController {
     try {
       const data = userLoginSchema.parse(req.body);
       const result = await this.authService.login(data);
+      await this.recordAuthActivity(req, result.user.userId, 200);
       return res
         .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
         .status(200)
@@ -91,6 +94,7 @@ export class AuthController {
     try {
       const data = userRegistrationSchema.parse(req.body);
       const result = await this.authService.register(data);
+      await this.recordAuthActivity(req, result.userId, 201);
       return res
         .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
         .status(201)
@@ -132,6 +136,7 @@ export class AuthController {
           .json({ success: false, message: 'Token is required', requestId: req.requestId });
       }
       await this.authService.logout(token);
+      await this.recordAuthActivity(req, req.user?.userId, 204);
       return res
         .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
         .status(204)
@@ -153,6 +158,20 @@ export class AuthController {
         .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
         .status(500)
         .json({ success: false, message: 'Internal server error', requestId: req.requestId });
+    }
+  }
+
+  private async recordAuthActivity(req: Request, userId: string | undefined, statusCode: number): Promise<void> {
+    const action = `${req.method} ${req.baseUrl}${req.route?.path ?? req.path}`;
+    try {
+      const logId = await recordAuditEvent({ userId, action, ipAddress: req.ip });
+      await finishAuditEvent(logId, statusCode);
+    } catch (error) {
+      logger.error('Failed to record authentication activity', {
+        action,
+        userId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 

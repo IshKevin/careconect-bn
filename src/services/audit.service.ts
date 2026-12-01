@@ -1,0 +1,91 @@
+import { and, desc, eq, gte, lt, sql, type SQL } from 'drizzle-orm';
+import { db } from '../config/database';
+import { auditLogs } from '../db/schemas/audit-logs';
+
+interface AuditLogQuery {
+  page?: unknown;
+  limit?: unknown;
+  startDate?: unknown;
+  endDate?: unknown;
+}
+
+const positiveInteger = (value: unknown, fallback: number): number => {
+  const parsed = typeof value === 'string' || typeof value === 'number' ? Number(value) : NaN;
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+const dateOnly = (value: unknown): Date | undefined => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? undefined : date;
+};
+
+export const recordAuditEvent = async (input: {
+  userId?: string;
+  action: string;
+  ipAddress?: string;
+}) => {
+  const [record] = await db
+    .insert(auditLogs)
+    .values({
+      userId: input.userId,
+      action: input.action,
+      ipAddress: input.ipAddress,
+      details: { outcome: 'in_progress' },
+    })
+    .returning({ logId: auditLogs.logId });
+
+  if (!record) throw new Error('Audit event could not be recorded');
+  return record.logId;
+};
+
+export const finishAuditEvent = async (logId: string, statusCode: number) => {
+  await db
+    .update(auditLogs)
+    .set({
+      details: {
+        outcome: statusCode < 400 ? 'success' : 'failed',
+        statusCode,
+      },
+    })
+    .where(eq(auditLogs.logId, logId));
+};
+
+export const listAuditEvents = async (query: AuditLogQuery) => {
+  const page = positiveInteger(query.page, 1);
+  const limit = Math.min(positiveInteger(query.limit, 10), 100);
+  const startDate = dateOnly(query.startDate);
+  const endDate = dateOnly(query.endDate);
+  const conditions: SQL[] = [];
+
+  if (startDate) conditions.push(gte(auditLogs.timestamp, startDate));
+  if (endDate) {
+    const endExclusive = new Date(endDate);
+    endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
+    conditions.push(lt(auditLogs.timestamp, endExclusive));
+  }
+
+  const where = conditions.length ? and(...conditions) : undefined;
+  const [rows, countRows] = await Promise.all([
+    db
+      .select()
+      .from(auditLogs)
+      .where(where)
+      .orderBy(desc(auditLogs.timestamp))
+      .limit(limit)
+      .offset((page - 1) * limit),
+    db.select({ count: sql<number>`count(*)` }).from(auditLogs).where(where),
+  ]);
+
+  return {
+    logs: rows.map((row) => ({
+      id: row.logId,
+      action: row.action,
+      timestamp: row.timestamp.toISOString(),
+      userId: row.userId ?? undefined,
+      details: row.details,
+      ipAddress: row.ipAddress,
+    })),
+    pagination: { page, limit, count: countRows[0].count },
+  };
+};

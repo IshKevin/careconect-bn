@@ -9,6 +9,7 @@ import { assignDoctorToFacility, createFacility, facilitySettlement, FacilityInp
 import { listRefunds } from '../services/refund.service';
 import { getReconciliationRun, listReconciliationRuns, runReconciliation } from '../services/reconciliation.service';
 import { ValidationError } from '../utils/errors';
+import { auditActivity } from '../middleware/auditMiddleware';
 
 const facilityFields = {
   name: z.string().min(2).max(255),
@@ -43,7 +44,7 @@ const handle = (fn: (req: Request, res: Response) => Promise<unknown>) => async 
 
 
 const router = Router();
-const adminOnly = [requireAuth, requireRole(['admin', 'super_admin'])];
+const adminOnly = [requireAuth, requireRole(['admin', 'super_admin']), auditActivity];
 
 router.get('/users', adminOnly, AdminController.listUsers);
 router.get('/users/:user_id', adminOnly, AdminController.getUser);
