@@ -121,6 +121,7 @@ export class DoctorService {
       .select({
         doctorId: doctors.doctorId,
         userId: doctors.userId,
+        facilityId: doctors.facilityId,
         medicalLicenseNumber: doctors.medicalLicenseNumber,
         specialty: doctors.specialty,
         consultationFee: doctors.consultationFee,
@@ -188,6 +189,7 @@ export class DoctorService {
       doctors: results.map((doctor) => ({
         doctorId: doctor.doctorId,
         userId: doctor.userId,
+        facilityId: doctor.facilityId,
         medicalLicenseNumber: doctor.medicalLicenseNumber,
         specialty: doctor.specialty,
         consultationFee: doctor.consultationFee,
@@ -224,6 +226,7 @@ export class DoctorService {
       .select({
         doctorId: doctors.doctorId,
         userId: doctors.userId,
+        facilityId: doctors.facilityId,
         medicalLicenseNumber: doctors.medicalLicenseNumber,
         specialty: doctors.specialty,
         consultationFee: doctors.consultationFee,
@@ -250,6 +253,7 @@ export class DoctorService {
     return {
       doctorId: doctor.doctorId,
       userId: doctor.userId,
+      facilityId: doctor.facilityId,
       medicalLicenseNumber: doctor.medicalLicenseNumber,
       specialty: doctor.specialty as any,
       consultationFee: doctor.consultationFee,

@@ -77,6 +77,7 @@ export const updateDoctorSchema = z.object({
 export const doctorWithUserSchema = z.object({
   doctorId: z.string().uuid(),
   userId: z.string().uuid(),
+  facilityId: z.string().uuid().nullable(),
   medicalLicenseNumber: z.string(),
   specialty: z.enum(specialties),
   consultationFee: z.string(),
