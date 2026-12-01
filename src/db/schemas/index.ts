@@ -69,6 +69,7 @@ export {
   updateAppointmentSchema,
   appointmentWithDetailsSchema,
   bookAppointmentSchema,
+  doctorBookAppointmentSchema,
   appointmentFiltersSchema,
 } from './appointments';
 
@@ -150,6 +151,7 @@ export type {
   UpdateAppointment,
   AppointmentWithDetails,
   BookAppointmentRequest,
+  DoctorBookAppointmentRequest,
   AppointmentFilters,
   AppointmentType,
   AppointmentStatus,

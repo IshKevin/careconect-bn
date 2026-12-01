@@ -55,7 +55,9 @@ export const insertConsultationSchema = z.object({
 export const updateConsultationSchema = z.object({
   finalNotes: z.string().min(1, 'Final notes are required').max(10000, 'Notes too long').optional(),
   interimNotes: z.string().min(1, 'Interim notes are required').max(10000, 'Notes too long').optional(),
-}).refine((data) => data.finalNotes !== undefined || data.interimNotes !== undefined, {
+  notes: z.string().min(1, 'Final notes are required').max(10000, 'Notes too long').optional(),
+}).transform(({ notes, ...data }) => ({ ...data, finalNotes: data.finalNotes ?? notes }))
+.refine((data) => data.finalNotes !== undefined || data.interimNotes !== undefined, {
   message: 'At least one notes field is required',
 });
 
@@ -103,7 +105,9 @@ export const createConsultationSchema = z.object({
   appointmentId: z.string().uuid('Invalid appointment ID'),
   finalNotes: z.string().min(1, 'Final notes are required').max(10000, 'Notes too long').optional(),
   interimNotes: z.string().min(1, 'Interim notes are required').max(10000, 'Notes too long').optional(),
-}).refine((data) => Boolean(data.finalNotes?.trim() || data.interimNotes?.trim()), {
+  notes: z.string().min(1, 'Final notes are required').max(10000, 'Notes too long').optional(),
+}).transform(({ notes, ...data }) => ({ ...data, finalNotes: data.finalNotes ?? notes }))
+.refine((data) => Boolean(data.finalNotes?.trim() || data.interimNotes?.trim()), {
   message: 'Interim or final notes are required',
 });
 

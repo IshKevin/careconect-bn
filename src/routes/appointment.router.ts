@@ -13,7 +13,9 @@ router.put('/:appointmentId/reschedule', requireAuth, requireRole(['patient']), 
 router.put('/:appointmentId/cancel', requireAuth, requireRole(['patient']), appointmentController.cancelAppointment.bind(appointmentController));
 
 // Doctor endpoints  
+router.post('/doctor-book', requireAuth, requireRole(['doctor']), appointmentController.bookAppointmentForDoctor.bind(appointmentController));
 router.get('/doctor-appointments', requireAuth, requireRole(['doctor']), appointmentController.getMyDoctorAppointments.bind(appointmentController));
+router.put('/:appointmentId/doctor-reschedule', requireAuth, requireRole(['doctor']), appointmentController.rescheduleDoctorAppointment.bind(appointmentController));
 router.put('/:appointmentId/status', requireAuth, requireRole(['doctor']), appointmentController.updateAppointmentStatus.bind(appointmentController));
 
 // Public endpoints

@@ -23,7 +23,7 @@ import { v4 as uuidv4 } from 'uuid';
 export class ConsultationService {
   // Create consultation (doctor only after appointment)
   async createConsultation(userId: string, data: CreateConsultationRequest): Promise<ConsultationWithDetails> {
-    const { appointmentId, notes } = data;
+    const { appointmentId, finalNotes, interimNotes } = data;
     const doctorId = await resolveDoctorId(userId);
 
     // Verify appointment exists and is completed
@@ -41,8 +41,14 @@ export class ConsultationService {
       throw new ValidationError('You can only create consultations for your own appointments');
     }
 
-    if (appointment[0].appointmentStatus !== 'completed') {
-      throw new ValidationError('Appointment must be completed before creating consultation');
+    if (appointment[0].appointmentStatus === 'in_progress' && !interimNotes?.trim()) {
+      throw new ValidationError('Interim notes are required while the appointment is in progress');
+    }
+    if (appointment[0].appointmentStatus === 'completed' && !finalNotes?.trim()) {
+      throw new ValidationError('Final notes are required for completed appointments');
+    }
+    if (!['in_progress', 'completed'].includes(appointment[0].appointmentStatus)) {
+      throw new ValidationError('Notes can only be added to an in-progress or completed appointment');
     }
 
     // Check if consultation already exists for this appointment
@@ -63,7 +69,8 @@ export class ConsultationService {
       appointmentId,
       patientId: appointment[0].patientId,
       doctorId,
-      notes,
+      finalNotes: finalNotes ?? '',
+      interimNotes: interimNotes ?? null,
       createdAt: new Date(),
       updatedAt: new Date(),
     });
@@ -90,7 +97,8 @@ export class ConsultationService {
         appointmentId: consultations.appointmentId,
         patientId: consultations.patientId,
         doctorId: consultations.doctorId,
-        notes: consultations.notes,
+        finalNotes: consultations.finalNotes,
+        interimNotes: consultations.interimNotes,
         createdAt: consultations.createdAt,
         updatedAt: consultations.updatedAt,
         // Appointment info
@@ -138,7 +146,10 @@ export class ConsultationService {
     }
 
     if (searchNotes) {
-      conditions.push(like(consultations.notes, `%${searchNotes}%`));
+      conditions.push(or(
+        like(consultations.finalNotes, `%${searchNotes}%`),
+        like(consultations.interimNotes, `%${searchNotes}%`),
+      )!);
     }
 
     // Apply filters and execute query
@@ -160,7 +171,9 @@ export class ConsultationService {
         appointmentId: consultation.appointmentId,
         patientId: consultation.patientId,
         doctorId: consultation.doctorId,
-        notes: consultation.notes,
+        notes: consultation.finalNotes,
+        finalNotes: consultation.finalNotes,
+        interimNotes: consultation.interimNotes,
         createdAt: consultation.createdAt,
         updatedAt: consultation.updatedAt,
         appointment: {
@@ -208,7 +221,8 @@ export class ConsultationService {
         appointmentId: consultations.appointmentId,
         patientId: consultations.patientId,
         doctorId: consultations.doctorId,
-        notes: consultations.notes,
+        finalNotes: consultations.finalNotes,
+        interimNotes: consultations.interimNotes,
         createdAt: consultations.createdAt,
         updatedAt: consultations.updatedAt,
         // Appointment info
@@ -244,7 +258,9 @@ export class ConsultationService {
       appointmentId: consultation.appointmentId,
       patientId: consultation.patientId,
       doctorId: consultation.doctorId,
-      notes: consultation.notes,
+      notes: consultation.finalNotes,
+      finalNotes: consultation.finalNotes,
+      interimNotes: consultation.interimNotes,
       createdAt: consultation.createdAt,
       updatedAt: consultation.updatedAt,
       appointment: {
@@ -292,6 +308,21 @@ export class ConsultationService {
       throw new ValidationError('You can only update your own consultations');
     }
 
+    const [appointment] = await db
+      .select({ appointmentStatus: appointments.appointmentStatus })
+      .from(appointments)
+      .where(eq(appointments.appointmentId, consultation[0].appointmentId))
+      .limit(1);
+    if (!appointment) {
+      throw new NotFoundError('Appointment');
+    }
+    if (data.interimNotes !== undefined && appointment.appointmentStatus !== 'in_progress') {
+      throw new ValidationError('Interim notes can only be edited while the appointment is in progress');
+    }
+    if (data.finalNotes !== undefined && appointment.appointmentStatus !== 'completed') {
+      throw new ValidationError('Final notes can only be edited after the appointment is completed');
+    }
+
     await db
       .update(consultations)
       .set({
@@ -337,9 +368,9 @@ export class ConsultationService {
         ? `${consultation.doctor.user.profile.firstName} ${consultation.doctor.user.profile.lastName}`
         : 'Unknown Doctor',
       doctorSpecialty: consultation.doctor.specialty,
-      notesPreview: consultation.notes.length > 200 
-        ? consultation.notes.substring(0, 200) + '...'
-        : consultation.notes,
+      notesPreview: consultation.finalNotes.length > 200 
+        ? consultation.finalNotes.substring(0, 200) + '...'
+        : consultation.finalNotes,
       createdAt: consultation.createdAt,
     };
   }

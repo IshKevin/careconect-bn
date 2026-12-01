@@ -11,6 +11,7 @@ import {
   UpdateAppointmentStatusRequest,
   RescheduleAppointmentRequest,
   CheckAvailabilityRequest,
+  AppointmentStatus,
 } from '../db/schemas/appointments';
 import { NotFoundError, ConflictError, ValidationError, AuthorizationError } from '../utils/errors';
 import { v4 as uuidv4 } from 'uuid';
@@ -381,7 +382,7 @@ export class AppointmentService {
     data: UpdateAppointmentStatusRequest,
   ): Promise<AppointmentWithDetails> {
     const appointment = await this.getDoctorOwnedAppointment(appointmentId, userId);
-    const allowedTransitions: Record<string, string[]> = {
+    const allowedTransitions: Record<AppointmentStatus, AppointmentStatus[]> = {
       scheduled: ['confirmed', 'in_progress', 'cancelled', 'no_show'],
       confirmed: ['in_progress', 'cancelled', 'no_show'],
       in_progress: ['completed', 'cancelled'],

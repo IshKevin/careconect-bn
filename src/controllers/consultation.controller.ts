@@ -8,6 +8,7 @@ import {
   getDoctorIdForUser,
 } from '../services/access.service';
 import { AuthorizationError } from '../utils/errors';
+import { createConsultationSchema, updateConsultationSchema } from '../db/schemas/consultations';
 
 const isStaff = (userType: string) => userType === 'admin' || userType === 'super_admin';
 
@@ -15,7 +16,8 @@ const consultationService = new ConsultationService();
 
 export const createConsultation = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const created = await consultationService.createConsultation(req.user.userId, req.body);
+        const data = createConsultationSchema.parse(req.body);
+        const created = await consultationService.createConsultation(req.user!.userId, data);
         res.status(201).json(created);
     } catch (err) {
         next(err);
@@ -56,12 +58,13 @@ export const getConsultation = async (req: Request, res: Response, next: NextFun
 
 export const updateConsultation = async (req: Request, res: Response, next: NextFunction) => {
     try {
+        const data = updateConsultationSchema.parse(req.body);
         const current = await consultationService.getConsultation(req.params.consultation_id);
         const doctorId = await getDoctorIdForUser(req.user!.userId);
         if (!isStaff(req.user!.userType) && doctorId !== current.doctorId) {
             throw new AuthorizationError('Only the treating doctor can update this consultation');
         }
-        const updated = await consultationService.updateConsultation(req.params.consultation_id, req.user.userId, req.body);
+        const updated = await consultationService.updateConsultation(req.params.consultation_id, req.user!.userId, data);
         res.json(updated);
     } catch (err) {
         next(err);

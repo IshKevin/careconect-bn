@@ -5,6 +5,7 @@ import {
   updateAppointmentSchema,
   updateAppointmentStatusSchema,
   bookAppointmentSchema,
+  doctorBookAppointmentSchema,
   rescheduleAppointmentSchema,
 } from '../db/schemas/appointments';
 import { z } from 'zod';
@@ -59,6 +60,41 @@ export class AppointmentController {
       await assertEmailVerified(req.user!.userId);
       await assertCanActForPatient(req.user!, targetPatientId);
       const appointment = await this.appointmentService.bookAppointment(targetPatientId, data);
+      return res
+        .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
+        .status(201)
+        .json({ success: true, data: appointment, requestId: req.requestId });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res
+          .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
+          .status(400)
+          .json({ success: false, errors: transformZodErrors(error.errors), requestId: req.requestId });
+      }
+      if (isAppError(error)) {
+        return res
+          .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
+          .status(error.statusCode)
+          .json({
+            success: false,
+            code: error.code,
+            message: error.message,
+            details: Array.isArray(error.details) ? error.details : [error.details],
+            requestId: req.requestId,
+          });
+      }
+      return res
+        .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
+        .status(500)
+        .json({ success: false, message: 'Internal server error', requestId: req.requestId });
+    }
+  }
+
+  async bookAppointmentForDoctor(req: Request, res: Response): Promise<Response> {
+    const startTime = Date.now();
+    try {
+      const data = doctorBookAppointmentSchema.parse(req.body);
+      const appointment = await this.appointmentService.bookAppointmentForDoctor(req.user!.userId, data);
       return res
         .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
         .status(201)
@@ -203,7 +239,51 @@ export class AppointmentController {
     try {
       const { appointmentId } = req.params;
       const data = updateAppointmentStatusSchema.parse(req.body);
-      const updated = await this.appointmentService.updateAppointmentStatus(appointmentId, data);
+      const updated = await this.appointmentService.updateDoctorAppointmentStatus(
+        appointmentId,
+        req.user!.userId,
+        data,
+      );
+      return res
+        .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
+        .status(200)
+        .json({ success: true, data: updated, requestId: req.requestId });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res
+          .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
+          .status(400)
+          .json({ success: false, errors: transformZodErrors(error.errors), requestId: req.requestId });
+      }
+      if (isAppError(error)) {
+        return res
+          .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
+          .status(error.statusCode)
+          .json({
+            success: false,
+            code: error.code,
+            message: error.message,
+            details: Array.isArray(error.details) ? error.details : [error.details],
+            requestId: req.requestId,
+          });
+      }
+      return res
+        .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
+        .status(500)
+        .json({ success: false, message: 'Internal server error', requestId: req.requestId });
+    }
+  }
+
+  async rescheduleDoctorAppointment(req: Request, res: Response): Promise<Response> {
+    const startTime = Date.now();
+    try {
+      const { appointmentId } = req.params;
+      const data = rescheduleAppointmentSchema.parse(req.body);
+      const updated = await this.appointmentService.rescheduleDoctorAppointment(
+        appointmentId,
+        req.user!.userId,
+        data,
+      );
       return res
         .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
         .status(200)
