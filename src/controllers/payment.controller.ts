@@ -39,6 +39,29 @@ export const initiatePayment = async (req: Request, res: Response, next: NextFun
 };
 
 /**
+ * POST /api/v1/payments/demo
+ * Completes a simulated payment only when demo payments are enabled for the deployment.
+ */
+export const completeDemoPayment = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const input = initiatePaymentSchema.parse(req.body);
+    const result = await paymentService.completeDemoPayment(input, requesterOf(req));
+
+    res.status(201).json({
+      success: true,
+      data: result,
+      message: 'Demo payment completed; no payment provider was contacted',
+      requestId: req.requestId,
+    });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ success: false, errors: transformZodErrors(error.errors), requestId: req.requestId });
+    }
+    next(error);
+  }
+};
+
+/**
  * GET /api/v1/payments/status/:referenceId
  * Our status for a payment, refreshed from Pesapal while it is pending.
  */

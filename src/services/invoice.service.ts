@@ -1,6 +1,7 @@
 import { eq, and, like, or, sql } from 'drizzle-orm';
 import { db } from '../config/database';
 import { users, userProfiles, doctors, consultations, appointments, invoices } from '../db/schemas';
+import { config } from '../config/env';
 import {
   InvoiceFilters,
   UpdateInvoice,
@@ -14,6 +15,10 @@ import {
 } from '../db/schemas/invoices';
 import { NotFoundError, ConflictError, ValidationError, AuthorizationError } from '../utils/errors';
 import { v4 as uuidv4 } from 'uuid';
+import { hasCareRelationship } from './access.service';
+import { emailService } from './email.service';
+
+type CreatedInvoice = InvoiceWithDetails & { notificationSent: boolean };
 
 export class InvoiceService {
   // Generate invoice number
@@ -23,87 +28,112 @@ export class InvoiceService {
     return `INV-${timestamp.toUpperCase()}-${random.toUpperCase()}`;
   }
 
-  // Create invoice from consultation
-  async createInvoice(data: GenerateInvoice, requester?: { userId: string; userType: string }): Promise<InvoiceWithDetails> {
-    const { consultationId, customAmount, additionalCharges, notes } = data;
+  // Create an invoice for a completed consultation or directly for a patient in the doctor's care.
+  async createInvoice(data: GenerateInvoice, requester?: { userId: string; userType: string }): Promise<CreatedInvoice> {
+    const { consultationId, patientId, customAmount, additionalCharges, notes } = data;
+    let invoicePatientId: string;
+    let doctorId: string;
 
-    // Verify consultation exists
-    const consultation = await db
-      .select({
-        consultationId: consultations.consultationId,
-        patientId: consultations.patientId,
-        doctorId: consultations.doctorId,
-        appointmentId: consultations.appointmentId,
-        appointmentStatus: appointments.appointmentStatus,
-      })
-      .from(consultations)
-      .leftJoin(appointments, eq(consultations.appointmentId, appointments.appointmentId))
-      .where(eq(consultations.consultationId, consultationId))
-      .limit(1);
+    if (consultationId) {
+      const [consultation] = await db
+        .select({
+          consultationId: consultations.consultationId,
+          patientId: consultations.patientId,
+          doctorId: consultations.doctorId,
+          appointmentStatus: appointments.appointmentStatus,
+        })
+        .from(consultations)
+        .leftJoin(appointments, eq(consultations.appointmentId, appointments.appointmentId))
+        .where(eq(consultations.consultationId, consultationId))
+        .limit(1);
 
-    if (!consultation[0]) {
-      throw new NotFoundError('Consultation');
-    }
-
-    if (consultation[0].appointmentStatus !== 'completed') {
-      throw new ValidationError('Invoices can only be created after the appointment is completed');
-    }
-
-    if (requester?.userType === 'doctor') {
-      const [self] = await db.select({ doctorId: doctors.doctorId }).from(doctors).where(eq(doctors.userId, requester.userId)).limit(1);
-      if (!self || self.doctorId !== consultation[0].doctorId) {
-        throw new AuthorizationError('You can only invoice your own consultations');
+      if (!consultation) throw new NotFoundError('Consultation');
+      if (consultation.appointmentStatus !== 'completed') {
+        throw new ValidationError('Consultation invoices can only be created after the appointment is completed');
       }
+
+      if (requester?.userType === 'doctor') {
+        const [self] = await db.select({ doctorId: doctors.doctorId }).from(doctors).where(eq(doctors.userId, requester.userId)).limit(1);
+        if (!self || self.doctorId !== consultation.doctorId) {
+          throw new AuthorizationError('You can only invoice your own consultations');
+        }
+      }
+
+      const [existingInvoice] = await db
+        .select({ invoiceId: invoices.invoiceId })
+        .from(invoices)
+        .where(eq(invoices.consultationId, consultationId))
+        .limit(1);
+      if (existingInvoice) throw new ConflictError('Invoice already exists for this consultation');
+
+      invoicePatientId = consultation.patientId;
+      doctorId = consultation.doctorId;
+    } else {
+      if (!patientId) throw new ValidationError('A patient is required for a standalone invoice');
+      if (requester?.userType !== 'doctor') {
+        throw new AuthorizationError('Only doctors can issue standalone invoices');
+      }
+
+      const [patient] = await db
+        .select({ userId: users.userId, userType: users.userType })
+        .from(users)
+        .where(eq(users.userId, patientId))
+        .limit(1);
+      if (!patient || patient.userType !== 'patient') throw new NotFoundError('Patient');
+
+      const [self] = await db.select({ doctorId: doctors.doctorId }).from(doctors).where(eq(doctors.userId, requester.userId)).limit(1);
+      if (!self) throw new NotFoundError('Doctor');
+      if (!(await hasCareRelationship(self.doctorId, patientId))) {
+        throw new AuthorizationError('You can only invoice patients in your care');
+      }
+
+      invoicePatientId = patientId;
+      doctorId = self.doctorId;
     }
 
-    // Check if invoice already exists for this consultation
-    const existingInvoice = await db
-      .select()
-      .from(invoices)
-      .where(eq(invoices.consultationId, consultationId))
-      .limit(1);
-
-    if (existingInvoice[0]) {
-      throw new ConflictError('Invoice already exists for this consultation');
-    }
-
-    // Get doctor's consultation fee
-    const doctor = await db
+    const [doctor] = await db
       .select({ consultationFee: doctors.consultationFee })
       .from(doctors)
-      .where(eq(doctors.doctorId, consultation[0].doctorId))
+      .where(eq(doctors.doctorId, doctorId))
       .limit(1);
+    if (!doctor) throw new NotFoundError('Doctor');
 
-    if (!doctor[0]) {
-      throw new NotFoundError('Doctor');
+    const additionalTotal = (additionalCharges ?? []).reduce((sum, charge) => sum + charge.amount, 0);
+    const totalAmount = (customAmount ?? Number(doctor.consultationFee)) + additionalTotal;
+    if (!Number.isFinite(totalAmount) || totalAmount <= 0 || totalAmount > 99_999_999.99) {
+      throw new ValidationError('Invoice total must be between 0 and 99,999,999.99 RWF');
     }
 
-    // Calculate total amount
-    let totalAmount = customAmount || parseFloat(doctor[0].consultationFee);
-    
-    if (additionalCharges) {
-      const additionalTotal = additionalCharges.reduce((sum, charge) => sum + charge.amount, 0);
-      totalAmount += additionalTotal;
-    }
-
-    // Create invoice
     const invoiceId = uuidv4();
     const invoiceNumber = this.generateInvoiceNumber();
-    
+    const now = new Date();
+
     await db.insert(invoices).values({
       invoiceId,
-      consultationId,
-      patientId: consultation[0].patientId,
-      doctorId: consultation[0].doctorId,
+      consultationId: consultationId ?? null,
+      patientId: invoicePatientId,
+      doctorId,
       invoiceNumber,
+      notes: notes || null,
       totalAmount: totalAmount.toFixed(2),
       invoiceStatus: 'pending',
-      invoiceDate: new Date().toISOString().split('T')[0],
-      createdAt: new Date(),
-      updatedAt: new Date(),
+      invoiceDate: now.toISOString().split('T')[0],
+      createdAt: now,
+      updatedAt: now,
     });
 
-    return this.getInvoice(invoiceId);
+    const invoice = await this.getInvoice(invoiceId);
+    const notificationSent = await emailService.sendTemplate({
+      to: invoice.patient.email,
+      template: 'invoice-issued',
+      data: {
+        invoiceNumber: invoice.invoiceNumber,
+        link: new URL('/patient/invoices', config.frontendUrl).toString(),
+      },
+      idempotencyKey: `invoice-issued-${invoice.invoiceId}`,
+    });
+
+    return { ...invoice, notificationSent };
   }
 
   // List invoices with filters
@@ -127,6 +157,7 @@ export class InvoiceService {
         patientId: invoices.patientId,
         doctorId: invoices.doctorId,
         invoiceNumber: invoices.invoiceNumber,
+        notes: invoices.notes,
         totalAmount: invoices.totalAmount,
         invoiceStatus: invoices.invoiceStatus,
         invoiceDate: invoices.invoiceDate,
@@ -203,21 +234,22 @@ export class InvoiceService {
         patientId: invoice.patientId,
         doctorId: invoice.doctorId,
         invoiceNumber: invoice.invoiceNumber,
+        notes: invoice.notes,
         totalAmount: invoice.totalAmount,
         invoiceStatus: invoice.invoiceStatus,
         invoiceDate: invoice.invoiceDate,
         paidAt: invoice.paidAt,
         createdAt: invoice.createdAt,
         updatedAt: invoice.updatedAt,
-        consultation: {
+        consultation: invoice.consultationId && invoice.appointmentId ? {
           appointmentId: invoice.appointmentId,
-          notes: invoice.consultationNotes,
+          notes: invoice.consultationNotes ?? '',
           appointment: {
             appointmentType: 'consultation' as const,
             scheduledDate: '',
             scheduledTime: '',
           },
-        },
+        } : null,
         patient: {
           email: invoice.patientEmail,
           phoneNumber: invoice.patientPhone,
@@ -257,6 +289,7 @@ export class InvoiceService {
         patientId: invoices.patientId,
         doctorId: invoices.doctorId,
         invoiceNumber: invoices.invoiceNumber,
+        notes: invoices.notes,
         totalAmount: invoices.totalAmount,
         invoiceStatus: invoices.invoiceStatus,
         invoiceDate: invoices.invoiceDate,
@@ -294,21 +327,22 @@ export class InvoiceService {
       patientId: invoice.patientId,
       doctorId: invoice.doctorId,
       invoiceNumber: invoice.invoiceNumber,
+      notes: invoice.notes,
       totalAmount: invoice.totalAmount,
       invoiceStatus: invoice.invoiceStatus,
       invoiceDate: invoice.invoiceDate,
       paidAt: invoice.paidAt,
       createdAt: invoice.createdAt,
       updatedAt: invoice.updatedAt,
-      consultation: {
+      consultation: invoice.consultationId && invoice.appointmentId ? {
         appointmentId: invoice.appointmentId,
-        notes: invoice.consultationNotes,
+        notes: invoice.consultationNotes ?? '',
         appointment: {
           appointmentType: 'consultation' as const,
           scheduledDate: '',
           scheduledTime: '',
         },
-      },
+      } : null,
       patient: {
         email: invoice.patientEmail,
         phoneNumber: invoice.patientPhone,
@@ -487,6 +521,7 @@ export class InvoiceService {
       invoiceStatus: invoiceData.invoiceStatus,
       invoiceDate: invoiceData.invoiceDate,
       paidAt: invoiceData.paidAt,
+      notes: invoiceData.notes,
     };
   }
 

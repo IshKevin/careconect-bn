@@ -3,7 +3,7 @@ import { relations } from 'drizzle-orm';
 import { invoices } from './invoices';
 import { users } from './users';
 
-export const paymentProviderEnum = pgEnum('payment_provider', ['pesapal']);
+export const paymentProviderEnum = pgEnum('payment_provider', ['pesapal', 'demo']);
 
 export const paymentTransactionStatusEnum = pgEnum('payment_transaction_status', [
   'pending',

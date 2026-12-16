@@ -19,7 +19,16 @@ export const createInvoice = async (req: Request, res: Response, next: NextFunct
             });
         }
         const created = await invoiceService.createInvoice(parsed.data, req.user);
-        res.status(201).json({ success: true, data: created, requestId: req.requestId });
+        const { notificationSent, ...invoice } = created;
+        res.status(201).json({
+            success: true,
+            data: invoice,
+            notificationSent,
+            message: notificationSent
+              ? 'Invoice created and emailed to the patient'
+              : 'Invoice created; email delivery could not be confirmed',
+            requestId: req.requestId,
+        });
     } catch (err) {
         next(err);
     }

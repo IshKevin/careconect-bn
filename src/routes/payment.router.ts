@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { initiatePayment, checkPaymentStatus, pesapalWebhook } from '../controllers/payment.controller';
+import { initiatePayment, completeDemoPayment, checkPaymentStatus, pesapalWebhook } from '../controllers/payment.controller';
 import { requireAuth } from '../middleware/authMiddleware';
 import { paymentRateLimit } from '../middleware/rateLimit';
 
@@ -10,6 +10,7 @@ const router = Router();
  * Create a Pesapal payment for an invoice. Body: { invoiceId }.
  */
 router.post('/initiate', requireAuth, paymentRateLimit, initiatePayment);
+router.post('/demo', requireAuth, paymentRateLimit, completeDemoPayment);
 
 /**
  * GET /api/v1/payments/status/:referenceId

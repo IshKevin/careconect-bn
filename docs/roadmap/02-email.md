@@ -82,7 +82,7 @@ Step-by-step deployment instructions: [../DEPLOYMENT.md](../DEPLOYMENT.md).
 | `payment-receipt` | Successful payment | Launch |
 | `consultation-link` | Video room ready (see [03-video.md](03-video.md)) | Launch, if video ships |
 | `appointment-reminder` | 24 h and 1 h before | After launch |
-| `invoice-issued` | Invoice created | After launch |
+| `invoice-issued` | Invoice created; email contains only invoice number and portal link | Implemented |
 
 ## 6. Configuration
 

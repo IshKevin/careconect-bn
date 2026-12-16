@@ -12,7 +12,12 @@ import { logger } from '../config/logger';
 // Transactional email through Resend. Services call sendTemplate(); nothing else
 // talks to the Resend SDK. Templates must never carry health details (see docs/roadmap/02-email.md).
 
-export type EmailTemplateName = 'password-reset' | 'email-verify' | 'appointment-confirmed' | 'payment-receipt';
+export type EmailTemplateName =
+  | 'password-reset'
+  | 'email-verify'
+  | 'appointment-confirmed'
+  | 'invoice-issued'
+  | 'payment-receipt';
 
 export interface RenderedEmail {
   subject: string;
@@ -67,6 +72,16 @@ export const templates: Record<EmailTemplateName, (data: Record<string, string>)
        <p>Log in to IsanoMed to see the details.</p>`,
     ),
     text: `Your appointment with ${doctorName} is confirmed for ${date} at ${time}. Log in to IsanoMed to see the details.`,
+  }),
+
+  'invoice-issued': ({ invoiceNumber, link }) => ({
+    subject: `A new IsanoMed invoice is available`,
+    html: layout(
+      'A new invoice is available',
+      `<p>Invoice ${escapeHtml(invoiceNumber)} is ready in your IsanoMed account.</p>
+       <p><a href="${escapeHtml(link)}">Sign in to review and pay your invoice</a></p>`,
+    ),
+    text: `Invoice ${invoiceNumber} is ready in your IsanoMed account. Sign in to review and pay: ${link}`,
   }),
 
   'payment-receipt': ({ invoiceNumber, amount, currency, paidAt }) => ({

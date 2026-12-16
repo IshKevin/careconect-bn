@@ -51,6 +51,8 @@ Patient UI ──redirect back──▶ /patient/invoices/return?OrderTrackingId
      └─ GET /payments/status/:txRef (ownership checked) → show result
 ```
 
+Demo deployments may expose `POST /payments/demo` when `DEMO_PAYMENTS_ENABLED=true`. It creates a completed transaction with provider `demo` and marks the invoice paid atomically; it never calls Pesapal. The frontend demo action also requires `NEXT_PUBLIC_DEMO_PAYMENTS_ENABLED=true`. Both flags default to false and should only be enabled against demo data.
+
 Key rules:
 
 - The **backend creates** the reference (`tx_ref`) and takes the amount from the invoice. The client never supplies the amount.

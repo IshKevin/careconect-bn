@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, decimal, pgEnum, date, timestamp } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, decimal, pgEnum, date, timestamp, text } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { createSelectSchema } from 'drizzle-zod';
 import { z } from 'zod';
@@ -12,10 +12,11 @@ export const invoiceStatusEnum = pgEnum('invoice_status', ['pending', 'paid', 'c
 // Invoices table
 export const invoices = pgTable('invoices', {
   invoiceId: uuid('invoice_id').primaryKey().defaultRandom().notNull(),
-  consultationId: uuid('consultation_id').references(() => consultations.consultationId, { onDelete: 'restrict' }).unique().notNull(),
+  consultationId: uuid('consultation_id').references(() => consultations.consultationId, { onDelete: 'restrict' }).unique(),
   patientId: uuid('patient_id').references(() => users.userId, { onDelete: 'restrict' }).notNull(),
   doctorId: uuid('doctor_id').references(() => doctors.doctorId, { onDelete: 'restrict' }).notNull(),
   invoiceNumber: varchar('invoice_number', { length: 20 }).unique().notNull(),
+  notes: text('notes'),
   totalAmount: decimal('total_amount', { precision: 10, scale: 2 }).default('0.00').notNull(),
   invoiceStatus: invoiceStatusEnum('invoice_status').default('pending').notNull(),
   invoiceDate: date('invoice_date').defaultNow().notNull(),
@@ -49,10 +50,11 @@ export const selectInvoiceSchema = createSelectSchema(invoices);
 // Custom insert schema
 export const insertInvoiceSchema = z.object({
   invoiceId: z.string().uuid().optional(),
-  consultationId: z.string().uuid('Invalid consultation ID format'),
+  consultationId: z.string().uuid('Invalid consultation ID format').nullable().optional(),
   patientId: z.string().uuid('Invalid patient ID format'),
   doctorId: z.string().uuid('Invalid doctor ID format'),
   invoiceNumber: z.string().min(1, 'Invoice number is required').max(20, 'Invoice number too long'),
+  notes: z.string().max(1000, 'Invoice notes are too long').nullable().optional(),
   totalAmount: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Invalid amount format').default('0.00'),
   invoiceStatus: z.enum(['pending', 'paid', 'cancelled', 'refunded']).default('pending'),
   invoiceDate: z.string().regex(dateRegex, 'Date must be in YYYY-MM-DD format').optional(),
@@ -72,10 +74,11 @@ export const updateInvoiceSchema = z.object({
 // Invoice with consultation and patient/doctor details
 export const invoiceWithDetailsSchema = z.object({
   invoiceId: z.string().uuid(),
-  consultationId: z.string().uuid(),
+  consultationId: z.string().uuid().nullable(),
   patientId: z.string().uuid(),
   doctorId: z.string().uuid(),
   invoiceNumber: z.string(),
+  notes: z.string().nullable(),
   totalAmount: z.string(),
   invoiceStatus: z.enum(['pending', 'paid', 'cancelled', 'refunded']),
   invoiceDate: z.string(),
@@ -90,7 +93,7 @@ export const invoiceWithDetailsSchema = z.object({
       scheduledDate: z.string(),
       scheduledTime: z.string(),
     }),
-  }),
+  }).nullable(),
   patient: z.object({
     email: z.string().email(),
     phoneNumber: z.string(),
@@ -141,6 +144,7 @@ export const invoiceFiltersSchema = z.object({
 export const invoiceSummarySchema = z.object({
   invoiceId: z.string().uuid(),
   invoiceNumber: z.string(),
+  notes: z.string().nullable(),
   patientName: z.string(),
   doctorName: z.string(),
   totalAmount: z.string(),
@@ -189,14 +193,21 @@ export const overDueInvoicesSchema = z.object({
 
 // Invoice generation schema
 export const generateInvoiceSchema = z.object({
-  consultationId: z.string().uuid('Invalid consultation ID'),
-  customAmount: z.number().positive().optional(), // Override consultation fee if needed
+  consultationId: z.string().uuid('Invalid consultation ID').optional(),
+  patientId: z.string().uuid('Invalid patient ID').optional(),
+  customAmount: z.number().positive().max(99_999_999.99).optional(), // Override consultation fee if needed
   additionalCharges: z.array(z.object({
-    description: z.string().min(1, 'Charge description required'),
-    amount: z.number().positive('Charge amount must be positive'),
+    description: z.string().trim().min(1, 'Charge description required').max(255),
+    amount: z.number().positive('Charge amount must be positive').max(99_999_999.99),
   })).optional(),
-  notes: z.string().optional(),
-});
+  notes: z.string().trim().max(1000, 'Invoice notes are too long').optional(),
+}).refine(
+  (data) => Boolean(data.consultationId) !== Boolean(data.patientId),
+  { message: 'Provide either a consultation ID or a patient ID', path: ['patientId'] },
+).refine(
+  (data) => !data.patientId || Boolean(data.notes?.trim()),
+  { message: 'A description is required for a standalone invoice', path: ['notes'] },
+);
 
 // Types
 export type Invoice = typeof invoices.$inferSelect;

@@ -94,7 +94,7 @@ This document lists all API endpoints that are actually implemented in the codeb
 
 | Method | Path                                 | Description                        | Data Required (Body/Query)         |
 |--------|--------------------------------------|------------------------------------|-------------------------------------|
-| POST   | /invoices                            | Create invoice                     | `{ patientId, items, total, ... }`  |
+| POST   | /invoices                            | Create and email invoice           | `{ patientId, customAmount, notes }` for a standalone bill, or `{ consultationId, customAmount, notes }` for a completed consultation |
 | GET    | /invoices                            | List invoices                      | Query: filters, pagination          |
 | GET    | /invoices/:invoice_id                | Get invoice details                |                                     |
 | PATCH  | /invoices/:invoice_id                | Update invoice                     | `{ ...fields }`                     |
@@ -103,6 +103,19 @@ This document lists all API endpoints that are actually implemented in the codeb
 | POST   | /invoices/:invoiceId/pay             | Process payment                    | `{ amount, method, ... }`           |
 | GET    | /invoices/patient/:patientId         | Get patient's invoices             |                                     |
 | GET    | /invoices/overdue                    | Get overdue invoices               |                                     |
+
+Standalone invoices can be issued to patients who have an existing care relationship with the doctor; they do not require a completed appointment or video call. The patient is emailed a portal link, and invoice notes appear in the portal and downloadable PDF.
+
+## Payment Endpoints (`/payments`)
+
+| Method | Path                   | Description                               | Data Required (Body/Query) |
+|--------|------------------------|-------------------------------------------|----------------------------|
+| POST   | /payments/initiate     | Start Pesapal hosted checkout             | `{ invoiceId }`            |
+| POST   | /payments/demo         | Record a simulated payment (demo only)    | `{ invoiceId }`            |
+| GET    | /payments/status/:referenceId | Check payment status                 | Path param: referenceId    |
+| GET/POST | /payments/webhook/pesapal | Receive Pesapal payment notification  | Pesapal IPN payload        |
+
+`/payments/demo` is available only when the backend has `DEMO_PAYMENTS_ENABLED=true`; it records a demo transaction and marks the invoice paid without contacting Pesapal. Keep the flag off outside demo environments.
 
 ---
 

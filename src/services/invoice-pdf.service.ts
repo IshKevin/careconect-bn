@@ -56,7 +56,7 @@ export const renderInvoicePdf = (invoice: InvoiceSummary): Promise<Buffer> =>
     doc.moveTo(50, tableTop + 16).lineTo(545, tableTop + 16).strokeColor('#d1d5db').stroke();
 
     const rowTop = tableTop + 26;
-    doc.fillColor('#374151').text('Medical consultation (telemedicine)', 50, rowTop, { width: 330 });
+    doc.fillColor('#374151').text(invoice.notes?.trim() || 'Medical consultation (telemedicine)', 50, rowTop, { width: 330 });
     doc.text(money(invoice.totalAmount), 400, rowTop, { width: 145, align: 'right' });
 
     const totalTop = rowTop + 40;

@@ -39,6 +39,7 @@ const envSchema = z.object({
   PESAPAL_IPN_URL: z.string().url().optional(),
   PESAPAL_CALLBACK_URL: z.string().url().optional(),
   PESAPAL_REFUNDS_ENABLED: z.enum(['true', 'false']).default('false'),
+  DEMO_PAYMENTS_ENABLED: z.enum(['true', 'false']).default('false'),
   RECONCILIATION_INTERVAL_HOURS: z.coerce.number().min(0).default(24),
 
   // Resend (https://resend.com)
@@ -135,6 +136,7 @@ export const config = {
     refundsEnabled: envVars.PESAPAL_REFUNDS_ENABLED === 'true',
     currency: envVars.DEFAULT_CURRENCY,
   },
+  demoPaymentsEnabled: envVars.DEMO_PAYMENTS_ENABLED === 'true',
 
   email: {
     resendApiKey: envVars.RESEND_API_KEY,

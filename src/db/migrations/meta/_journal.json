@@ -57,6 +57,13 @@
       "when": 1796127659289,
       "tag": "0007_user_profile_details",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797432202961,
+      "tag": "0008_standalone_invoices_and_demo_payments",
+      "breakpoints": true
     }
   ]
 }

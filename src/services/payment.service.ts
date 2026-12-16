@@ -44,6 +44,7 @@ export interface PaymentStatusResult {
   amount: string;
   currency: string;
   paymentMethod: string | null;
+  paidAt?: string | null;
 }
 
 export interface IpnReceipt {
@@ -88,7 +89,9 @@ export class PaymentService {
       throw new AuthorizationError('You can only pay invoices for yourself or a patient you sponsor');
     }
     if (invoice.invoiceStatus === 'paid') throw new ValidationError('Invoice is already paid');
-    if (invoice.invoiceStatus === 'cancelled') throw new ValidationError('Cannot pay a cancelled invoice');
+    if (invoice.invoiceStatus === 'cancelled' || invoice.invoiceStatus === 'refunded') {
+      throw new ValidationError('Cannot pay a cancelled or refunded invoice');
+    }
 
     const amount = Number(invoice.totalAmount);
     if (!(amount > 0)) throw new ValidationError('Invoice amount must be greater than zero');
@@ -150,6 +153,96 @@ export class PaymentService {
   }
 
   /**
+   * Completes a simulated payment for demos. This is disabled unless the
+   * deployment explicitly enables demo payments; no provider is contacted.
+   */
+  async completeDemoPayment(input: InitiatePaymentInput, requester: Requester): Promise<PaymentStatusResult> {
+    if (!config.demoPaymentsEnabled) {
+      throw new ValidationError('Demo payments are not enabled');
+    }
+    if (!['patient', 'sponsor'].includes(requester.userType)) {
+      throw new AuthorizationError('Only patients and their sponsors can make demo payments');
+    }
+
+    const [invoice] = await db.select().from(invoices).where(eq(invoices.invoiceId, input.invoiceId)).limit(1);
+    if (!invoice) throw new NotFoundError('Invoice');
+    if (!(await canActForPatient(requester, invoice.patientId))) {
+      throw new AuthorizationError('You can only pay invoices for yourself or a patient you sponsor');
+    }
+
+    const txRef = uuidv4();
+    const completedAt = new Date();
+    let amount = '';
+
+    await db.transaction(async (trx) => {
+      const [lockedInvoice] = await trx
+        .select()
+        .from(invoices)
+        .where(eq(invoices.invoiceId, input.invoiceId))
+        .for('update')
+        .limit(1);
+      if (!lockedInvoice) throw new NotFoundError('Invoice');
+      if (lockedInvoice.invoiceStatus === 'paid') throw new ValidationError('Invoice is already paid');
+      if (lockedInvoice.invoiceStatus === 'cancelled' || lockedInvoice.invoiceStatus === 'refunded') {
+        throw new ValidationError('Cannot pay a cancelled or refunded invoice');
+      }
+
+      const invoiceAmount = Number(lockedInvoice.totalAmount);
+      if (!(invoiceAmount > 0)) throw new ValidationError('Invoice amount must be greater than zero');
+      amount = lockedInvoice.totalAmount;
+
+      await trx.insert(paymentTransactions).values({
+        txRef,
+        invoiceId: lockedInvoice.invoiceId,
+        patientId: lockedInvoice.patientId,
+        provider: 'demo',
+        paymentMethod: 'demo',
+        confirmationCode: `DEMO-${txRef.slice(0, 8).toUpperCase()}`,
+        amount,
+        currency: config.pesapal.currency,
+        status: 'completed',
+        rawStatus: { demo: true },
+        completedAt,
+        updatedAt: completedAt,
+      });
+
+      await trx
+        .update(invoices)
+        .set({ invoiceStatus: 'paid', paidAt: completedAt, updatedAt: completedAt })
+        .where(eq(invoices.invoiceId, lockedInvoice.invoiceId));
+    });
+
+    const [patient] = await db
+      .select({ email: users.email })
+      .from(users)
+      .where(eq(users.userId, invoice.patientId))
+      .limit(1);
+    if (patient) {
+      await emailService.sendTemplate({
+        to: patient.email,
+        template: 'payment-receipt',
+        data: {
+          invoiceNumber: invoice.invoiceNumber,
+          amount,
+          currency: config.pesapal.currency,
+          paidAt: toLocalDate(completedAt),
+        },
+        idempotencyKey: `receipt-${txRef}`,
+      });
+    }
+
+    return {
+      referenceId: txRef,
+      status: 'completed',
+      invoiceId: invoice.invoiceId,
+      amount,
+      currency: config.pesapal.currency,
+      paymentMethod: 'demo',
+      paidAt: completedAt.toISOString(),
+    };
+  }
+
+  /**
    * Returns our status for a payment. While it is still pending, asks Pesapal
    * directly so the patient sees the result even if the IPN is late.
    */
@@ -174,6 +267,7 @@ export class PaymentService {
       amount: current.amount,
       currency: current.currency,
       paymentMethod: current.paymentMethod,
+      paidAt: current.completedAt?.toISOString() ?? null,
     };
   }
 
