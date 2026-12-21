@@ -1,5 +1,11 @@
 # CareConnect Rwanda - Healthcare Management System Backend
 
+## IsanoMed repository mapping
+
+This repository is the active implementation for the `isanomed-backend` modular monolith described in the project specification. Existing API, controller, route, service, database, and middleware code remains in place while new work is organized into `src/modules`, `src/platform`, `src/integrations`, and `src/workers`.
+
+Existing migrations in `src/db/migrations` remain the source of truth unless a migration is intentionally moved to the repository-level `migrations` directory.
+
 A professional, enterprise-grade healthcare management system backend built with Node.js, Express, TypeScript, and Drizzle ORM, specifically designed for Rwanda's healthcare ecosystem.
 
 ## 🏥 Features
