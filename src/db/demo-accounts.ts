@@ -16,4 +16,7 @@ export const DEMO_ACCOUNTS = {
   nurse: { email: `nurse@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900006', firstName: 'Diane', lastName: 'Ingabire' },
   facilityAdmin: { email: `facility-admin@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900007', firstName: 'Claudine', lastName: 'Uwimana' },
   receptionist: { email: `reception@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900008', firstName: 'Patrick', lastName: 'Nshuti' },
+  pharmacist: { email: `pharmacist@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900009', firstName: 'Olivier', lastName: 'Niyonzima' },
+  labTech: { email: `lab@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900010', firstName: 'Josiane', lastName: 'Mukeshimana' },
+  labTechTwo: { email: `lab2@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900011', firstName: 'Emmanuel', lastName: 'Hakizimana' },
 } as const;

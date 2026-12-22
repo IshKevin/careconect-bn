@@ -4,7 +4,7 @@ import * as bcrypt from 'bcrypt';
 import { and, eq, inArray, ne } from 'drizzle-orm';
 import { db } from '../config/database';
 import { config } from '../config/env';
-import { appointments, departments, facilitySchedules, facilityServices, carePlans, carePlanVersions, consultations, doctorAvailability, doctors, facilities, facilityMemberships, invoices, organizations, patientMeasurements, patients, professionalCredentials, sponsorLinks, userProfiles, users } from '../db/schemas';
+import { appointments, departments, labTests, pharmacyProducts, stockMovements, facilitySchedules, facilityServices, carePlans, carePlanVersions, consultations, doctorAvailability, doctors, facilities, facilityMemberships, invoices, organizations, patientMeasurements, patients, professionalCredentials, sponsorLinks, userProfiles, users } from '../db/schemas';
 import { DEMO_ACCOUNTS, DEMO_PASSWORD } from './demo-accounts';
 
 // Demo accounts for showing the app: an admin, two doctors, a patient and a sponsor, with sample data
@@ -72,7 +72,7 @@ const ensureFacility = async (): Promise<string> => {
 
 // Demo doctors work at the demo clinic as active members (PF10).
 // Section 9: a member of the demo clinic in a given role (and department).
-const ensureMembership = async (userId: string, facilityId: string, role: 'facility_admin' | 'receptionist' | 'nurse' | 'doctor', departmentId?: string): Promise<string> => {
+const ensureMembership = async (userId: string, facilityId: string, role: 'facility_admin' | 'receptionist' | 'nurse' | 'doctor' | 'pharmacist' | 'lab_technician', departmentId?: string): Promise<string> => {
   const [existing] = await db
     .select({ id: facilityMemberships.membershipId })
     .from(facilityMemberships)
@@ -154,7 +154,7 @@ const ensureDoctor = async (userId: string, license: string, specialty: string, 
 };
 
 // Section 8: demo clinicians hold a verified licence (marked as demo data), valid for a year.
-const ensureVerifiedLicence = async (userId: string, kind: 'medical_licence' | 'nursing_licence', number: string) => {
+const ensureVerifiedLicence = async (userId: string, kind: 'medical_licence' | 'nursing_licence' | 'pharmacy_licence' | 'laboratory_licence', number: string) => {
   const [existing] = await db
     .select({ id: professionalCredentials.credentialId })
     .from(professionalCredentials)
@@ -166,7 +166,7 @@ const ensureVerifiedLicence = async (userId: string, kind: 'medical_licence' | '
   await db.insert(professionalCredentials).values({
     userId,
     kind,
-    issuer: kind === 'medical_licence' ? 'Demo medical council' : 'Demo nursing council',
+    issuer: { medical_licence: 'Demo medical council', nursing_licence: 'Demo nursing council', pharmacy_licence: 'Demo pharmacy council', laboratory_licence: 'Demo laboratory council' }[kind],
     number,
     expiresOn: new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10),
     details: 'Demo data, not a real licence',
@@ -174,6 +174,76 @@ const ensureVerifiedLicence = async (userId: string, kind: 'medical_licence' | '
     reviewedAt: new Date(),
     reviewNotes: 'Demo account',
   });
+};
+
+// Section 10: a licensed demo pharmacy and laboratory under the demo organization.
+const ensureLicensedFacility = async (registrationNumber: string, name: string, facilityType: 'pharmacy' | 'laboratory'): Promise<string> => {
+  const [existing] = await db.select({ facilityId: facilities.facilityId }).from(facilities).where(eq(facilities.registrationNumber, registrationNumber)).limit(1);
+  if (existing) return existing.facilityId;
+  const organizationId = await ensureOrganization();
+  const [facility] = await db
+    .insert(facilities)
+    .values({
+      organizationId,
+      name,
+      facilityType,
+      registrationNumber,
+      district: 'Gasabo',
+      address: 'KG 11 Ave, Kigali (demo)',
+      verificationStatus: 'verified',
+      licenceNumber: `${registrationNumber}-LIC`,
+      licenceIssuer: facilityType === 'pharmacy' ? 'Demo pharmacy regulator' : 'Demo laboratory regulator',
+      licenceExpiresOn: new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10),
+      offersCollection: true,
+      offersDelivery: facilityType === 'pharmacy',
+      deliveryDistricts: facilityType === 'pharmacy' ? ['Gasabo', 'Kicukiro', 'Nyarugenge'] : null,
+    })
+    .returning();
+  return facility.facilityId;
+};
+
+// Products from the medicines list, with a demo delivery in stock. Brand names are placeholders.
+const ensurePharmacyStock = async (facilityId: string, userId: string) => {
+  const products = [
+    { medicineCode: 'paracetamol-500mg-tab', brandName: 'Paracetamol 500 (demo brand)', packSize: '100 tablets', unitPrice: '20.00' },
+    { medicineCode: 'amoxicillin-500mg-cap', brandName: 'Amoxicillin 500 (demo brand)', packSize: '21 capsules', unitPrice: '80.00' },
+    { medicineCode: 'ibuprofen-400mg-tab', brandName: 'Ibuprofen 400 (demo brand)', packSize: '30 tablets', unitPrice: '40.00' },
+    { medicineCode: 'amlodipine-5mg-tab', brandName: 'Amlodipine 5 (demo brand)', packSize: '30 tablets', unitPrice: '60.00' },
+  ];
+  for (const product of products) {
+    const [existing] = await db
+      .select({ id: pharmacyProducts.productId })
+      .from(pharmacyProducts)
+      .where(and(eq(pharmacyProducts.facilityId, facilityId), eq(pharmacyProducts.medicineCode, product.medicineCode)))
+      .limit(1);
+    if (existing) continue;
+    const [row] = await db.insert(pharmacyProducts).values({ facilityId, ...product, createdBy: userId, updatedBy: userId }).returning({ id: pharmacyProducts.productId });
+    await db.insert(stockMovements).values({
+      facilityId,
+      productId: row.id,
+      kind: 'receive',
+      quantity: 500,
+      batchNumber: 'DEMO-BATCH-1',
+      expiryDate: new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10),
+      reason: 'Demo opening stock',
+      createdBy: userId,
+    });
+  }
+};
+
+// Approved demo tests. Reference ranges are left for the laboratory to enter with each result:
+// they depend on the method and population and are not ours to invent.
+const ensureLabTests = async (facilityId: string, userId: string) => {
+  const tests = [
+    { code: 'FBC', name: 'Full blood count', specimenType: 'blood', unit: null, turnaroundHours: 24, price: '5000.00' },
+    { code: 'MRDT', name: 'Malaria rapid diagnostic test', specimenType: 'blood', unit: null, turnaroundHours: 2, price: '2000.00' },
+    { code: 'UA', name: 'Urinalysis', specimenType: 'urine', unit: null, turnaroundHours: 24, price: '3000.00' },
+  ];
+  for (const test of tests) {
+    const [existing] = await db.select({ id: labTests.testId }).from(labTests).where(and(eq(labTests.facilityId, facilityId), eq(labTests.code, test.code))).limit(1);
+    if (existing) continue;
+    await db.insert(labTests).values({ facilityId, ...test, status: 'approved', submittedBy: userId, reviewNote: 'Demo data', reviewedAt: new Date() });
+  }
 };
 
 // Kigali is UTC+2 all year. Returns the local date (YYYY-MM-DD) a number of days from today.
@@ -213,6 +283,21 @@ const create = async (): Promise<void> => {
   const nurseUserId = await ensureUser(DEMO_ACCOUNTS.nurse, 'nurse', passwordHash);
   await ensureVerifiedLicence(nurseUserId, 'nursing_licence', 'DEMO-RN-0001');
   await ensureMembership(nurseUserId, facilityId, 'nurse', generalDept);
+
+  // Section 10: the demo pharmacy and laboratory, their licensed staff, stock and tests.
+  const pharmacyId = await ensureLicensedFacility('DEMO-PHA-0001', 'IsanoMed Demo Pharmacy', 'pharmacy');
+  const pharmacistUserId = await ensureUser(DEMO_ACCOUNTS.pharmacist, 'staff', passwordHash);
+  await ensureVerifiedLicence(pharmacistUserId, 'pharmacy_licence', 'DEMO-PH-0001');
+  await ensureMembership(pharmacistUserId, pharmacyId, 'pharmacist');
+  await ensurePharmacyStock(pharmacyId, pharmacistUserId);
+  const laboratoryId = await ensureLicensedFacility('DEMO-LAB-0001', 'IsanoMed Demo Laboratory', 'laboratory');
+  const labTechUserId = await ensureUser(DEMO_ACCOUNTS.labTech, 'staff', passwordHash);
+  const labTechTwoUserId = await ensureUser(DEMO_ACCOUNTS.labTechTwo, 'staff', passwordHash);
+  await ensureVerifiedLicence(labTechUserId, 'laboratory_licence', 'DEMO-LAB-0001');
+  await ensureVerifiedLicence(labTechTwoUserId, 'laboratory_licence', 'DEMO-LAB-0002');
+  await ensureMembership(labTechUserId, laboratoryId, 'lab_technician');
+  await ensureMembership(labTechTwoUserId, laboratoryId, 'lab_technician');
+  await ensureLabTests(laboratoryId, labTechUserId);
 
   const [patientRecord] = await db.select({ patientId: patients.patientId }).from(patients).where(eq(patients.userId, patientUserId)).limit(1);
   if (!patientRecord) {
