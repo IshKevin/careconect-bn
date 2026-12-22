@@ -246,7 +246,7 @@ const itemSchema = z.object({
   quantity: text(100),
   instructions: z.string().trim().max(500).optional(),
 });
-router.get('/medicines', requireAuth, clinicianOrAdmin, wrap(async () => medicineCatalog()));
+router.get('/medicines', requireAuth, requireRole(['doctor', 'nurse', 'staff', 'admin', 'super_admin']), wrap(async () => medicineCatalog()));
 router.get('/patients/:patientUserId/prescriptions', requireAuth, clinicianOrAdmin, patientSubject, auditRead, wrap((req) => listPrescriptions(me(req), id(req, 'patientUserId'))));
 router.post(
   '/patients/:patientUserId/prescriptions',
