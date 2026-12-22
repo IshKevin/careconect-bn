@@ -67,6 +67,7 @@ const presentCoverage = (r: Record<string, unknown>) => {
   return {
     coverageId: String(r.coverage_id),
     patientUserId: String(r.patient_user_id),
+    patientName: (r.patient_name as string) ?? null,
     insurerId: (r.insurer_id as string) ?? null,
     insurerName: (r.insurer_name as string) ?? (r.insurer_name_text as string) ?? null,
     insurerListed: Boolean(r.insurer_id),
@@ -99,8 +100,10 @@ export type Coverage = ReturnType<typeof presentCoverage>;
 
 const coverageSelect = sql`
   SELECT c.*, i.name AS insurer_name, v.result AS v_result, v.source AS v_source, v.method AS v_method, v.checked_at AS v_checked_at,
-    v.covered_from AS v_covered_from, v.covered_to AS v_covered_to, v.reference AS v_reference, vp.name AS v_partner_name
+    v.covered_from AS v_covered_from, v.covered_to AS v_covered_to, v.reference AS v_reference, vp.name AS v_partner_name,
+    nullif(trim(concat_ws(' ', up.first_name, up.last_name)), '') AS patient_name
   FROM insurance_coverages c
+  LEFT JOIN user_profiles up ON up.user_id = c.patient_user_id
   LEFT JOIN insurers i ON i.insurer_id = c.insurer_id
   LEFT JOIN coverage_verifications v ON v.verification_id = c.verification_id
   LEFT JOIN integration_partners vp ON vp.partner_id = v.partner_id`;

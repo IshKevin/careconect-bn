@@ -5,6 +5,7 @@ import { logger } from '../config/logger';
 import { facilities, facilityMemberships, facilityNotifications, users } from '../db/schemas';
 import type { MembershipRole } from '../db/schemas/organizations';
 import { emailService } from './email.service';
+import { notify } from './notify.service';
 import { assertCanManageFacility, FacilityActor } from './facility-access.service';
 import { NotFoundError } from '../utils/errors';
 
@@ -56,9 +57,19 @@ export const notifyUsers = async (facilityId: string, userIds: string[], notice:
         link,
       })))
       .returning({ notificationId: facilityNotifications.notificationId, recipientUserId: facilityNotifications.recipientUserId });
-    const emails = await db.select({ userId: users.userId, email: users.email }).from(users).where(inArray(users.userId, unique));
+    const emails = await db.select({ userId: users.userId, email: users.email, userType: users.userType }).from(users).where(inArray(users.userId, unique));
     const emailOf = new Map(emails.map((u) => [u.userId, u.email]));
+    const typeOf = new Map(emails.map((u) => [u.userId, u.userType]));
     for (const row of rows) {
+      // NT01: a phone alert as well, generic on the lock screen; the notice itself is the in-app copy.
+      void notify({
+        userId: row.recipientUserId,
+        template: typeOf.get(row.recipientUserId) === 'patient' ? 'facility-update' : 'work-update',
+        data: {},
+        link: notice.path ?? `/facility/${facilityId}`,
+        dedupeKey: `facility-notice:${row.notificationId}`,
+        inbox: false,
+      });
       const to = emailOf.get(row.recipientUserId);
       if (!to) continue;
       void send(row.notificationId, to, facility?.name ?? 'Your facility', notice.title, link).catch((error: unknown) => {

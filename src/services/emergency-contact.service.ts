@@ -5,6 +5,8 @@ import { config } from '../config/env';
 import { patientEmergencyContacts, userProfiles, users } from '../db/schemas';
 import { ConflictError, NotFoundError, ValidationError } from '../utils/errors';
 import { emailService } from './email.service';
+import { notifyAddress } from './notify.service';
+import { smsConfigured } from './channels/sms';
 
 // PA05: a patient keeps up to MAX_CONTACTS emergency contacts. A contact is "verified" only after
 // the contact person confirms through the emailed link; any change to the phone or email undoes that.
@@ -172,7 +174,7 @@ export const removeContact = async (patientUserId: string, contactId: string) =>
 /** Emails the contact a link to confirm. Returns the link only outside production, for testing. */
 export const sendVerification = async (patientUserId: string, contactId: string) => {
   const contact = await getOwned(patientUserId, contactId);
-  if (!contact.email) {
+  if (!contact.email && !(contact.phone && smsConfigured())) {
     throw new ValidationError('Add an email address for this contact first. They confirm by email.');
   }
   if (contact.verificationStatus === 'verified') {
@@ -198,7 +200,12 @@ export const sendVerification = async (patientUserId: string, contactId: string)
     .limit(1);
   const patientName = profile ? `${profile.firstName} ${profile.lastName}`.trim() : 'An IsanoMed patient';
   const link = `${config.frontendUrl}/emergency-contact?token=${encodeURIComponent(token)}`;
-  const sent = await emailService.sendTemplate({ to: contact.email, template: 'emergency-contact-verify', data: { patientName, link } });
+  // By email when there is one; otherwise by text message (NT02).
+  const sent = contact.email
+    ? await emailService.sendTemplate({ to: contact.email, template: 'emergency-contact-verify', data: { patientName, link } })
+    : ['accepted'].includes(
+        (await notifyAddress({ channel: 'sms', to: contact.phone!, label: contact.name, template: 'emergency-contact-verify', data: { patientName, link }, dedupeKey: `contact-verify:${contactId}:${Date.now()}`, sendNow: true })).status,
+      );
 
   return { contact: updated, emailSent: sent, ...(config.env === 'production' ? {} : { devLink: link }) };
 };

@@ -4,6 +4,7 @@ import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { emailSuppressions, emergencyCases, emergencyNotifications } from '../db/schemas';
 import { logger } from '../config/logger';
 import { recordFacilityNoticeDelivery } from './facility-notification.service';
+import { recordEmailEvent } from './notify.service';
 
 // Resend signs webhooks with Svix. Signed content is "<svix-id>.<svix-timestamp>.<raw body>",
 // HMAC-SHA256 with the base64-decoded part of the "whsec_" secret, base64 encoded.
@@ -70,7 +71,10 @@ const recordEmergencyDelivery = async (event: ResendEvent): Promise<void> => {
 /** Records bounced and complained addresses so later transactional mail is skipped. */
 export const handleResendEvent = async (event: ResendEvent): Promise<{ suppressed: number }> => {
   await recordEmergencyDelivery(event);
-  if (event.data?.email_id) await recordFacilityNoticeDelivery(event.type, event.data.email_id);
+  if (event.data?.email_id) {
+    await recordFacilityNoticeDelivery(event.type, event.data.email_id);
+    await recordEmailEvent(event.type, event.data.email_id);
+  }
   const reason = event.type === 'email.bounced' ? 'bounced' : event.type === 'email.complained' ? 'complained' : null;
   if (!reason) return { suppressed: 0 };
 

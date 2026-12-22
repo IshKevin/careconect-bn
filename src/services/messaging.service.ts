@@ -5,7 +5,7 @@ import { logger } from '../config/logger';
 import { appointments, careTeam, doctors, messageThreads, messages, users } from '../db/schemas';
 import { AuthorizationError, ConflictError, NotFoundError } from '../utils/errors';
 import { canReadMedicalRecord } from './access.service';
-import { emailService } from './email.service';
+import { notify } from './notify.service';
 import { assertVerified, nameOf } from './professional.service';
 import type { Actor } from './clinical-case.service';
 
@@ -66,16 +66,18 @@ export const startThread = async (actor: Actor, input: { patientUserId?: string;
 };
 
 const send = async (actor: Actor, t: Thread, body: string) => {
-  await db.insert(messages).values({ threadId: t.threadId, senderUserId: actor.userId, body });
+  const [m] = await db.insert(messages).values({ threadId: t.threadId, senderUserId: actor.userId, body }).returning({ messageId: messages.messageId });
   await db.update(messageThreads).set({ lastMessageAt: new Date() }).where(eq(messageThreads.threadId, t.threadId));
   const recipient = actor.userId === t.patientUserId ? t.clinicianUserId : t.patientUserId;
-  const [u] = await db.select({ email: users.email }).from(users).where(eq(users.userId, recipient)).limit(1);
-  if (u) {
-    const link = `${config.frontendUrl}/${recipient === t.patientUserId ? 'patient' : 'clinical'}/messages/${t.threadId}`;
-    emailService
-      .sendTemplate({ to: u.email, template: 'new-message', data: { senderName: (await nameOf(actor.userId)) ?? 'Someone', link } })
-      .catch((error: unknown) => logger.error('New-message email failed', { error: error instanceof Error ? error.message : String(error) }));
-  }
+  const path = `/${recipient === t.patientUserId ? 'patient' : 'clinical'}/messages/${t.threadId}`;
+  // The notice says only that a message is waiting; the text stays in the app.
+  void notify({
+    userId: recipient,
+    template: 'new-message',
+    data: { senderName: (await nameOf(actor.userId)) ?? 'Someone', link: `${config.frontendUrl}${path}` },
+    link: path,
+    dedupeKey: `new-message:${m.messageId}`,
+  }).catch((error: unknown) => logger.error('New-message notice failed', { error: error instanceof Error ? error.message : String(error) }));
 };
 
 export const reply = async (actor: Actor, threadId: string, input: { body: string }) => {

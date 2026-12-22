@@ -21,7 +21,8 @@ app.set('trust proxy', 1);
 
 
 // Apply CORS middleware
-app.use(cors({ origin: config.corsOrigin.split(',').map((origin) => origin.trim()) }));
+// Content-Disposition is exposed so browsers can read the file name of downloads (FHIR record export).
+app.use(cors({ origin: config.corsOrigin.split(',').map((origin) => origin.trim()), exposedHeaders: ['Content-Disposition'] }));
 
 // Request ID middleware (must be early in the chain)
 app.use(requestId);

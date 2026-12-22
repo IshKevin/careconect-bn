@@ -8,6 +8,7 @@ import { runReconciliation } from './services/reconciliation.service';
 import { startMonitorWorker } from './services/monitoring.service';
 import { beat, registerWorker } from './services/worker-heartbeat';
 import { startReminderWorker } from './services/appointment-notify.service';
+import { startNotificationWorker } from './services/notify.service';
 import { startEscalationWorker } from './services/emergency.service';
 
 // Server startup function
@@ -62,6 +63,7 @@ const startServer = async (): Promise<void> => {
 
     // PC04: appointment reminders (off when REMINDER_INTERVAL_MINUTES=0).
     startReminderWorker(config.reminders.intervalMinutes);
+    startNotificationWorker(config.notifications.intervalSeconds);
     startEscalationWorker(config.emergency.escalationIntervalSeconds);
     startMonitorWorker(config.monitoring.intervalSeconds);
 

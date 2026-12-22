@@ -25,6 +25,7 @@ import {
 } from '../db/schemas';
 import { ConflictError, NotFoundError, ValidationError, isUniqueViolation } from '../utils/errors';
 import { emailService } from './email.service';
+import { notifyAddress } from './notify.service';
 import { getSettings } from './settings.service';
 import { ageBandFor } from './clinical-content.service';
 import { evaluate, higher, type Evaluation, type Facts } from './rules-engine.service';
@@ -235,7 +236,7 @@ const mapLink = (location: CaseLocation | null | undefined) =>
 /** Sends one tier's alerts. Returns how many went to the provider. Never claims delivery. */
 const notifyResponders = async (c: EmergencyCase, tier: 1 | 2): Promise<number> => {
   const responders = await db
-    .select({ userId: users.userId, email: users.email, firstName: userProfiles.firstName, lastName: userProfiles.lastName })
+    .select({ userId: users.userId, email: users.email, phone: users.phoneNumber, phoneVerified: users.phoneVerified, firstName: userProfiles.firstName, lastName: userProfiles.lastName })
     .from(emergencyResponders)
     .innerJoin(users, eq(users.userId, emergencyResponders.userId))
     .leftJoin(userProfiles, eq(userProfiles.userId, users.userId))
@@ -267,6 +268,34 @@ const notifyResponders = async (c: EmergencyCase, tier: 1 | 2): Promise<number> 
       detail: result.reason ?? null,
       providerMessageId: result.providerMessageId ?? null,
     });
+    // NT02: responders with a confirmed phone also get a text message.
+    if (r.phone && r.phoneVerified) {
+      const sms = await notifyAddress({
+        channel: 'sms',
+        to: r.phone,
+        userId: r.userId,
+        label: [r.firstName, r.lastName].filter(Boolean).join(' ') || r.email,
+        template: 'emergency-responder-alert',
+        data: { level: c.level, time: kigaliTime(c.createdAt), link: `${config.frontendUrl}/emergency/cases/${c.caseId}` },
+        dedupeKey: `em-${c.caseId}-r-${r.userId}-t${tier}-${c.level}-sms`,
+        sendNow: true,
+      });
+      if (sms.status === 'accepted') accepted++;
+      if (sms.status !== 'skipped') {
+        await db.insert(emergencyNotifications).values({
+          caseId: c.caseId,
+          recipientKind: 'responder',
+          recipientRef: r.userId,
+          recipientName: [r.firstName, r.lastName].filter(Boolean).join(' ') || r.email,
+          channel: 'sms',
+          address: r.phone,
+          escalationTier: tier,
+          status: sms.status === 'accepted' ? 'accepted' : 'failed',
+          detail: sms.detail,
+          providerMessageId: sms.providerMessageId,
+        });
+      }
+    }
   }
   if (!accepted) await markAttention(c.caseId, 'delivery_failed');
   await addEvent(db, c.caseId, 'responders_notified', null, { tier, recipients: responders.length, accepted });
@@ -301,25 +330,46 @@ const notifyContacts = async (c: EmergencyCase, emergencyNumber: string) => {
       await db.insert(emergencyNotifications).values({ ...base, status: 'skipped', detail: 'contact_not_verified' });
       continue;
     }
-    if (!contact.email) {
-      // SMS is not available yet (NT02), so a contact with only a phone number cannot be alerted.
-      await db.insert(emergencyNotifications).values({ ...base, channel: 'sms', address: contact.phone, status: 'skipped', detail: 'sms_not_available' });
-      continue;
+    let reached = false;
+    // NT02: a text message as well as (or instead of) email, so a contact with only a phone is alerted too.
+    if (contact.phone) {
+      const sms = await notifyAddress({
+        channel: 'sms',
+        to: contact.phone,
+        label: contact.name,
+        template: 'emergency-contact-alert',
+        data: { patientName, time: kigaliTime(c.createdAt), emergencyNumber, link: mapLink(c.location) },
+        dedupeKey: `em-${c.caseId}-c-${contact.contactId}-sms`,
+        sendNow: true,
+      });
+      if (sms.status === 'accepted') reached = true;
+      // With SMS switched off, a skipped text is worth showing only when email can't reach them either.
+      if (sms.status !== 'skipped' || !contact.email) await db.insert(emergencyNotifications).values({
+        ...base,
+        channel: 'sms',
+        address: contact.phone,
+        status: sms.status === 'accepted' ? 'accepted' : sms.status === 'skipped' ? 'skipped' : 'failed',
+        detail: sms.detail,
+        providerMessageId: sms.providerMessageId,
+      });
     }
-    const result = await emailService.sendTemplateTracked({
-      to: contact.email,
-      template: 'emergency-contact-alert',
-      data: { patientName, time: kigaliTime(c.createdAt), locationLink: mapLink(c.location), emergencyNumber },
-      idempotencyKey: `em-${c.caseId}-c-${contact.contactId}`,
-    });
-    if (result.status !== 'accepted') failed++;
-    await db.insert(emergencyNotifications).values({
-      ...base,
-      address: contact.email,
-      status: result.status,
-      detail: result.reason ?? null,
-      providerMessageId: result.providerMessageId ?? null,
-    });
+    if (contact.email) {
+      const result = await emailService.sendTemplateTracked({
+        to: contact.email,
+        template: 'emergency-contact-alert',
+        data: { patientName, time: kigaliTime(c.createdAt), locationLink: mapLink(c.location), emergencyNumber },
+        idempotencyKey: `em-${c.caseId}-c-${contact.contactId}`,
+      });
+      if (result.status === 'accepted') reached = true;
+      await db.insert(emergencyNotifications).values({
+        ...base,
+        address: contact.email,
+        status: result.status,
+        detail: result.reason ?? null,
+        providerMessageId: result.providerMessageId ?? null,
+      });
+    }
+    if (!reached) failed++;
   }
   await addEvent(db, c.caseId, 'contacts_notified', null, { contacts: contacts.length, failed });
 };

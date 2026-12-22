@@ -127,12 +127,26 @@ const checkWorkers = (): CheckResult[] =>
     return { key, label, state: 'ok' as CheckState, detail: w.lastRunAt ? `Last ran ${new Date(w.lastRunAt).toISOString()}` : 'Waiting for its first run' };
   });
 
+// NT06: urgent messages (emergency alerts, phone codes excluded) that failed and nobody has dealt with.
+const checkNotifications = async (): Promise<CheckResult> => {
+  const [r] = (await db.execute(sql`SELECT
+      count(*) FILTER (WHERE status = 'failed' AND urgency = 'urgent' AND resolved_at IS NULL)::int AS urgent,
+      count(*) FILTER (WHERE status = 'failed' AND resolved_at IS NULL AND failed_at > now() - interval '1 hour')::int AS recent,
+      count(*) FILTER (WHERE status = 'queued' AND next_attempt_at < now() - interval '10 minutes')::int AS stuck
+    FROM notification_deliveries`)) as unknown as { urgent: number; recent: number; stuck: number }[];
+  const data = { urgentUnresolved: r.urgent, failedLastHour: r.recent, overdue: r.stuck };
+  if (r.urgent > 0) return { key: 'notifications', label: 'Message delivery', state: 'down', detail: `${r.urgent} urgent message(s) not delivered and not yet followed up`, data };
+  if (r.stuck > 0 || r.recent > 0) return { key: 'notifications', label: 'Message delivery', state: 'degraded', detail: `${r.recent} failed in the last hour, ${r.stuck} overdue`, data };
+  return { key: 'notifications', label: 'Message delivery', state: 'ok', detail: 'No undelivered urgent messages', data };
+};
+
 export const runChecks = async (): Promise<CheckResult[]> => {
   const settled = await Promise.all([
     checkDatabase(),
     checkAi(),
     checkEmail().catch((e): CheckResult => ({ key: 'email', label: 'Email sending', state: 'degraded', detail: `Check failed: ${e instanceof Error ? e.message : e}` })),
     checkClinicalContent().catch((e): CheckResult => ({ key: 'clinical_content', label: 'Clinical content', state: 'degraded', detail: `Check failed: ${e instanceof Error ? e.message : e}` })),
+    checkNotifications().catch((e): CheckResult => ({ key: 'notifications', label: 'Message delivery', state: 'degraded', detail: `Check failed: ${e instanceof Error ? e.message : e}` })),
   ]);
   return [...settled, ...checkWorkers()];
 };

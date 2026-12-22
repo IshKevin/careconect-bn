@@ -45,6 +45,21 @@ const envSchema = z.object({
   RECONCILIATION_INTERVAL_HOURS: z.coerce.number().min(0).default(24),
   // PC04: how often due appointment reminders are checked (0 turns reminders off).
   REMINDER_INTERVAL_MINUTES: z.coerce.number().min(0).default(10),
+  // Section 14: notification delivery. NOTIFY_INTERVAL_SECONDS=0 turns the retry worker off
+  // (new messages are still sent straight away; only retries and push receipts wait for it).
+  NOTIFY_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(15),
+  // SMS: 'none' sends nothing; 'log' (not in production) records a send without contacting anyone.
+  SMS_PROVIDER: z.enum(['none', 'log', 'africastalking']).default('none'),
+  AT_USERNAME: z.string().optional(),
+  AT_API_KEY: z.string().optional(),
+  AT_SENDER_ID: z.string().max(11).optional(),
+  AT_BASE_URL: z.string().url().optional(),
+  // Secret part of the delivery-report address given to the SMS provider.
+  SMS_WEBHOOK_TOKEN: z.string().min(24, 'SMS_WEBHOOK_TOKEN must be at least 24 characters').optional(),
+  // Push: Expo's push service (the mobile app is an Expo app).
+  PUSH_PROVIDER: z.enum(['none', 'expo']).default('none'),
+  EXPO_ACCESS_TOKEN: z.string().optional(),
+  EXPO_PUSH_URL: z.string().url().default('https://exp.host/--/api/v2/push'),
 
   // Section 6: AI service (isanomed-ai) and clinical content (isanomed-clinical).
   // Without AI_SERVICE_URL every intake runs as a fixed form (AI12).
@@ -112,6 +127,13 @@ if (parsed.NODE_ENV === 'production') {
   }
 }
 
+if (parsed.SMS_PROVIDER === 'log' && parsed.NODE_ENV === 'production') {
+  throw new Error('SMS_PROVIDER=log only records sends and is not allowed in production');
+}
+if (parsed.SMS_PROVIDER === 'africastalking' && (!parsed.AT_USERNAME || !parsed.AT_API_KEY)) {
+  throw new Error('SMS_PROVIDER=africastalking needs AT_USERNAME and AT_API_KEY');
+}
+
 if (parsed.AI_SERVICE_URL && !parsed.AI_SERVICE_TOKEN) {
   throw new Error('AI_SERVICE_URL is set but AI_SERVICE_TOKEN is missing');
 }
@@ -163,6 +185,22 @@ export const config = {
   },
   reminders: {
     intervalMinutes: envVars.REMINDER_INTERVAL_MINUTES,
+  },
+  notifications: {
+    intervalSeconds: envVars.NOTIFY_INTERVAL_SECONDS,
+    sms: {
+      provider: envVars.SMS_PROVIDER,
+      username: envVars.AT_USERNAME,
+      apiKey: envVars.AT_API_KEY,
+      senderId: envVars.AT_SENDER_ID,
+      baseUrl: (envVars.AT_BASE_URL ?? (envVars.AT_USERNAME === 'sandbox' ? 'https://api.sandbox.africastalking.com' : 'https://api.africastalking.com')).replace(/\/+$/, ''),
+      webhookToken: envVars.SMS_WEBHOOK_TOKEN,
+    },
+    push: {
+      provider: envVars.PUSH_PROVIDER,
+      accessToken: envVars.EXPO_ACCESS_TOKEN,
+      url: envVars.EXPO_PUSH_URL.replace(/\/+$/, ''),
+    },
   },
   ai: {
     serviceUrl: envVars.AI_SERVICE_URL?.replace(/\/+$/, ''),

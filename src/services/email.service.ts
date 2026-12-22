@@ -4,6 +4,7 @@ import { db } from '../config/database';
 import { emailSuppressions } from '../db/schemas';
 import { isDemoEmail } from '../db/demo-accounts';
 import { getSettings } from './settings.service';
+import { recordDirectEmail } from './delivery-ledger';
 
 // Sent even when an admin turns appointment and payment emails off.
 const SECURITY_TEMPLATES = new Set<string>(['password-reset', 'email-verify', 'emergency-contact-alert', 'emergency-responder-alert', 'service-alert', 'incident-alert']);
@@ -106,7 +107,8 @@ export const templates: Record<EmailTemplateName, (data: Record<string, string>)
   // FA12: an operational notice to facility staff. Only the title is sent, never patient or clinical details.
   // Section 11. Support updates name the ticket only; the message itself stays in the app.
   'support-update': ({ number, title, link }) => ({
-    subject: `Support request #${number}: ${title}`,
+    // NT08: the subject is visible on lock screens; the title the person typed is not put in it.
+    subject: `Your IsanoMed support request #${number} was updated`,
     html: layout(
       `Support request #${number}`,
       `<p>${escapeHtml(title)}.</p>
@@ -134,7 +136,9 @@ export const templates: Record<EmailTemplateName, (data: Record<string, string>)
     text: `A ${severity} safety incident (#${number}) needs attention. Sign in to see it: ${link}`,
   }),
   'facility-update': ({ facilityName, title, link }) => ({
-    subject: `${facilityName}: ${title}`,
+    // NT08: a facility's name or a notice title (e.g. a lab result) can hint at someone's health,
+    // so the subject, which shows on lock screens and in inbox lists, says neither.
+    subject: 'You have a new update on IsanoMed',
     html: layout(
       title,
       `<p>There is an update for ${escapeHtml(facilityName)} on IsanoMed: ${escapeHtml(title)}.</p>
@@ -231,6 +235,8 @@ export interface SendTemplateOptions {
   data: Record<string, string>;
   /** Stops a retry from sending the same email twice (for example, a payment reference). */
   idempotencyKey?: string;
+  /** Record the send in the delivery log (NT06). The notification queue records its own sends. */
+  ledger?: boolean;
 }
 
 export interface SendResult {
@@ -275,6 +281,14 @@ export class EmailService {
    * that it arrived; delivery is confirmed later by the provider's webhook (providerMessageId).
    */
   async sendTemplateTracked(options: SendTemplateOptions): Promise<SendResult> {
+    const result = await this.attempt(options);
+    if (options.ledger !== false) {
+      await recordDirectEmail({ to: options.to, template: options.template, status: result.status, reason: result.reason, providerMessageId: result.providerMessageId });
+    }
+    return result;
+  }
+
+  private async attempt(options: SendTemplateOptions): Promise<SendResult> {
     const rendered = templates[options.template](options.data);
 
     if (!this.client) {

@@ -3,10 +3,12 @@ import { db } from '../config/database';
 import { logger } from '../config/logger';
 import { beat, registerWorker } from './worker-heartbeat';
 import { appointments, doctors, patientPreferences, patients, userProfiles, users } from '../db/schemas';
-import { emailService, EmailTemplateName } from './email.service';
+import type { EmailTemplateName } from './email.service';
+import { notify } from './notify.service';
 
-// PC03/PC04: appointment emails. They say who and when, never why (no reason, notes or specialty
-// beyond the doctor's name), and a failure to send never fails the booking itself.
+// PC03/PC04, NT07: appointment notices (in the app, and by email, SMS or push as the patient chose).
+// They say who and when, never why. On lock screens and in SMS only the date and time appear
+// (notification-templates.ts). A failure to send never fails the booking itself.
 
 export const KIGALI_OFFSET = '+02:00';
 export const appointmentStart = (date: string, time: string) => new Date(`${date}T${time}${KIGALI_OFFSET}`);
@@ -22,6 +24,7 @@ const loadForEmail = async (appointmentId: string) => {
       scheduledDate: appointments.scheduledDate,
       scheduledTime: appointments.scheduledTime,
       patientEmail: users.email,
+      patientUserId: appointments.patientId,
       doctorUserId: doctors.userId,
     })
     .from(appointments)
@@ -45,12 +48,13 @@ export const notifyAppointmentChange = async (
   try {
     const row = await loadForEmail(appointmentId);
     if (!row) return;
-    await emailService.sendTemplate({
-      to: row.patientEmail,
+    await notify({
+      userId: row.patientUserId,
       template,
       data: { doctorName: row.doctorName, date: formatDate(row.scheduledDate), time: formatTime(row.scheduledTime) },
-      // The same change is never emailed twice (for example after a retried request).
-      idempotencyKey: `${template}:${appointmentId}:${row.scheduledDate}:${row.scheduledTime}`,
+      link: '/patient/appointments',
+      // The same change is never sent twice (for example after a retried request).
+      dedupeKey: `${template}:${appointmentId}:${row.scheduledDate}:${row.scheduledTime}`,
     });
   } catch (error) {
     logger.error('Appointment email failed', { appointmentId, template, error: error instanceof Error ? error.message : String(error) });
@@ -70,7 +74,7 @@ export const sendDueReminders = async (now = new Date()) => {
       appointmentId: appointments.appointmentId,
       scheduledDate: appointments.scheduledDate,
       scheduledTime: appointments.scheduledTime,
-      patientEmail: users.email,
+      patientUserId: appointments.patientId,
       remindersOn: patientPreferences.appointmentReminders,
       leadHours: patientPreferences.appointmentReminderTiming,
     })
@@ -111,11 +115,12 @@ export const sendDueReminders = async (now = new Date()) => {
     if (!claimed) continue;
 
     try {
-      await emailService.sendTemplate({
-        to: row.patientEmail,
+      await notify({
+        userId: row.patientUserId,
         template: 'appointment-reminder',
         data: { date: formatDate(row.scheduledDate), time: formatTime(row.scheduledTime) },
-        idempotencyKey: `appointment-reminder:${row.appointmentId}:${row.scheduledDate}:${row.scheduledTime}`,
+        link: '/patient/appointments',
+        dedupeKey: `appointment-reminder:${row.appointmentId}:${row.scheduledDate}:${row.scheduledTime}`,
       });
       sent++;
     } catch (error) {
