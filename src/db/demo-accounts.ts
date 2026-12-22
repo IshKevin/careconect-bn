@@ -13,4 +13,5 @@ export const DEMO_ACCOUNTS = {
   doctorTwo: { email: `doctor2@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900003', firstName: 'Jean', lastName: 'Mugisha' },
   patient: { email: `patient@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900004', firstName: 'Grace', lastName: 'Mukamana' },
   sponsor: { email: `sponsor@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900005', firstName: 'Eric', lastName: 'Habimana' },
+  nurse: { email: `nurse@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900006', firstName: 'Diane', lastName: 'Ingabire' },
 } as const;

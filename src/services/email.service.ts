@@ -24,7 +24,8 @@ export type EmailTemplateName =
   | 'appointment-cancelled'
   | 'appointment-reminder'
   | 'emergency-contact-alert'
-  | 'emergency-responder-alert';
+  | 'emergency-responder-alert'
+  | 'new-message';
 
 export interface RenderedEmail {
   subject: string;
@@ -85,6 +86,17 @@ export const templates: Record<EmailTemplateName, (data: Record<string, string>)
        <p><a href="${escapeHtml(link)}">Open the alert</a> to acknowledge it.</p>`,
     ),
     text: `An IsanoMed ${level} alert raised at ${time} is waiting for a responder${tier === '2' ? ' (escalated)' : ''}. Open: ${link}`,
+  }),
+
+  // CL16/PC06: says only that a message is waiting. The content stays in IsanoMed.
+  'new-message': ({ senderName, link }) => ({
+    subject: 'You have a new message on IsanoMed',
+    html: layout(
+      'New message',
+      `<p>${escapeHtml(senderName)} sent you a message on IsanoMed.</p>
+       <p><a href="${escapeHtml(link)}">Sign in to read it</a>.</p>`,
+    ),
+    text: `${senderName} sent you a message on IsanoMed. Sign in to read it: ${link}`,
   }),
 
   // Appointment emails say who and when, never why.

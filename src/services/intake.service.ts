@@ -19,6 +19,7 @@ import { hasConsent } from './consent.service';
 import { EMERGENCY_ADVICE } from './symptom.service';
 import { evaluate } from './rules-engine.service';
 import { patientProfile, raiseSignal } from './emergency.service';
+import { openCaseForIntakeSafely } from './clinical-case.service';
 import {
   AnswerError,
   ageBandFor,
@@ -482,6 +483,8 @@ export const submitIntake = async (patientUserId: string, intakeId: string) => {
     .where(and(eq(intakeSessions.intakeId, intakeId), eq(intakeSessions.status, 'in_progress'), eq(intakeSessions.stage, 'review')))
     .returning();
   if (!updated) throw new ValidationError('This intake is closed');
+  // Section 8: the submitted intake becomes a clinical case (CL05).
+  await openCaseForIntakeSafely(intakeId);
   return patientView(updated, rows);
 };
 
@@ -591,6 +594,8 @@ export const recordAiFeedback = async (clinicianUserId: string, patientUserId: s
   if (!run || run.status !== 'succeeded' || run.capability === 'interview') throw new NotFoundError('AI result');
   if (input.action === 'edited' && !input.editedStatements?.length) throw new ValidationError('Add the corrected statements');
   if (input.action !== 'edited' && input.editedStatements?.length) throw new ValidationError('Corrected statements go with "edited" only');
+  // CL08: rejecting or correcting a summary needs a reason.
+  if (input.action !== 'approved' && !input.comment?.trim()) throw new ValidationError('Say why');
 
   const [row] = await db
     .insert(aiFeedback)

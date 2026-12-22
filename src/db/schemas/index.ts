@@ -270,3 +270,4 @@ export {
   SIGNAL_SOURCES,
 } from './emergency';
 export type { EmergencyCase, TriageLevel, CaseLevel, CaseStatus, SignalSource, CaseLocation, NotificationStatus } from './emergency';
+export * from './clinical';

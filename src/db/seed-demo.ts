@@ -4,7 +4,7 @@ import * as bcrypt from 'bcrypt';
 import { and, eq, inArray, ne } from 'drizzle-orm';
 import { db } from '../config/database';
 import { config } from '../config/env';
-import { appointments, carePlans, carePlanVersions, consultations, doctorAvailability, doctors, facilities, facilityMemberships, invoices, organizations, patientMeasurements, patients, sponsorLinks, userProfiles, users } from '../db/schemas';
+import { appointments, carePlans, carePlanVersions, consultations, doctorAvailability, doctors, facilities, facilityMemberships, invoices, organizations, patientMeasurements, patients, professionalCredentials, sponsorLinks, userProfiles, users } from '../db/schemas';
 import { DEMO_ACCOUNTS, DEMO_PASSWORD } from './demo-accounts';
 
 // Demo accounts for showing the app: an admin, two doctors, a patient and a sponsor, with sample data
@@ -17,7 +17,7 @@ import { DEMO_ACCOUNTS, DEMO_PASSWORD } from './demo-accounts';
 // On a production database, creating them is refused unless ALLOW_DEMO_SEED=true or SEED_DEMO_ACCOUNTS=true.
 // --disable always works. With SEED_DEMO_ACCOUNTS=true every deploy runs this script automatically.
 
-type Role = 'admin' | 'doctor' | 'patient' | 'sponsor';
+type Role = 'admin' | 'doctor' | 'nurse' | 'patient' | 'sponsor';
 
 const ensureUser = async (
   account: { email: string; phone: string; firstName: string; lastName: string },
@@ -96,6 +96,29 @@ const ensureDoctor = async (userId: string, license: string, specialty: string, 
   return doctor.doctorId;
 };
 
+// Section 8: demo clinicians hold a verified licence (marked as demo data), valid for a year.
+const ensureVerifiedLicence = async (userId: string, kind: 'medical_licence' | 'nursing_licence', number: string) => {
+  const [existing] = await db
+    .select({ id: professionalCredentials.credentialId })
+    .from(professionalCredentials)
+    .where(and(eq(professionalCredentials.userId, userId), eq(professionalCredentials.kind, kind), eq(professionalCredentials.status, 'verified')))
+    .limit(1);
+  if (existing) return;
+  // Migration 0014 records existing doctors' licences as pending; the demo replaces that with a verified one.
+  await db.delete(professionalCredentials).where(and(eq(professionalCredentials.userId, userId), eq(professionalCredentials.kind, kind)));
+  await db.insert(professionalCredentials).values({
+    userId,
+    kind,
+    issuer: kind === 'medical_licence' ? 'Demo medical council' : 'Demo nursing council',
+    number,
+    expiresOn: new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10),
+    details: 'Demo data, not a real licence',
+    status: 'verified',
+    reviewedAt: new Date(),
+    reviewNotes: 'Demo account',
+  });
+};
+
 // Kigali is UTC+2 all year. Returns the local date (YYYY-MM-DD) a number of days from today.
 const kigaliDate = (daysFromToday: number): string =>
   new Date(Date.now() + daysFromToday * 86_400_000).toLocaleDateString('sv-SE', { timeZone: config.rwanda.timezone });
@@ -114,6 +137,10 @@ const create = async (): Promise<void> => {
   await ensureDoctor(doctorTwoUserId, 'DEMO-MD-0002', 'Pediatrics', '7000.00', facilityId);
   await ensureDoctorMembership(doctorUserId, facilityId);
   await ensureDoctorMembership(doctorTwoUserId, facilityId);
+  await ensureVerifiedLicence(doctorUserId, 'medical_licence', 'DEMO-MD-0001');
+  await ensureVerifiedLicence(doctorTwoUserId, 'medical_licence', 'DEMO-MD-0002');
+  const nurseUserId = await ensureUser(DEMO_ACCOUNTS.nurse, 'nurse', passwordHash);
+  await ensureVerifiedLicence(nurseUserId, 'nursing_licence', 'DEMO-RN-0001');
 
   const [patientRecord] = await db.select({ patientId: patients.patientId }).from(patients).where(eq(patients.userId, patientUserId)).limit(1);
   if (!patientRecord) {

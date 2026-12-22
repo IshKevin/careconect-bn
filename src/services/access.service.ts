@@ -2,13 +2,14 @@ import { and, eq } from 'drizzle-orm';
 import { db } from '../config/database';
 import { appointments, consultations, doctors, invoices, sponsorLinks, users } from '../db/schemas';
 import { AuthorizationError } from '../utils/errors';
+import { isOnCareTeam } from './professional.service';
 
 // Central rules for who may act for, or read data about, a patient.
 // Routes call these helpers; they do not repeat the logic.
 //
 //  - Booking, paying and invoice access: the patient, staff, or a sponsor with an ACTIVE link.
 //  - Medical records and consultation notes: the patient, staff, a doctor who has treated
-//    the patient, or a sponsor whose link is active AND who was granted medical access
+//    the patient, a doctor or nurse on the patient's care team (section 8), or a sponsor whose link is active AND who was granted medical access
 //    by the patient. Payment alone never opens medical data.
 
 export interface AccessRequester {
@@ -70,8 +71,11 @@ export const canReadMedicalRecord = async (user: AccessRequester, patientUserId:
   if (user.userType === 'patient' && user.userId === patientUserId) return true;
   if (user.userType === 'doctor') {
     const doctorId = await getDoctorIdForUser(user.userId);
-    return doctorId ? hasCareRelationship(doctorId, patientUserId) : false;
+    if (doctorId && (await hasCareRelationship(doctorId, patientUserId))) return true;
+    // Section 8: a case, referral or task the doctor holds also puts them on the care team.
+    return isOnCareTeam(user.userId, patientUserId);
   }
+  if (user.userType === 'nurse') return isOnCareTeam(user.userId, patientUserId);
   if (user.userType === 'sponsor' || user.userType === 'patient') {
     const link = await getSponsorLink(user.userId, patientUserId);
     return link?.status === 'active' && link.medicalAccessGranted;

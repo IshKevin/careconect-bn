@@ -51,6 +51,8 @@ const envSchema = z.object({
   AI_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(45000),
   CLINICAL_CONTENT_DIR: z.string().default('../isanomed-clinical'),
   SYMPTOM_VOCABULARY: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/).default('symptom-vocabulary@0.1.0'),
+  MEDICINE_CATALOG: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/).default('medicines@0.1.0'),
+  PRESCRIPTION_VALID_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   INTAKE_GRAPH: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/, 'INTAKE_GRAPH must look like general-intake@0.1.0').default('general-intake@0.1.0'),
   // Draft (not clinically approved) content is refused in production unless this is 'true'.
   ALLOW_DRAFT_CLINICAL_CONTENT: z.enum(['true', 'false']).optional(),
@@ -160,6 +162,8 @@ export const config = {
     dir: envVars.CLINICAL_CONTENT_DIR,
     intakeGraph: envVars.INTAKE_GRAPH,
     symptomVocabulary: envVars.SYMPTOM_VOCABULARY,
+    medicineCatalog: envVars.MEDICINE_CATALOG,
+    prescriptionValidDays: envVars.PRESCRIPTION_VALID_DAYS,
     allowDraft: envVars.ALLOW_DRAFT_CLINICAL_CONTENT
       ? envVars.ALLOW_DRAFT_CLINICAL_CONTENT === 'true'
       : envVars.NODE_ENV !== 'production',
