@@ -48,6 +48,10 @@ const envSchema = z.object({
   // Without AI_SERVICE_URL every intake runs as a fixed form (AI12).
   AI_SERVICE_URL: z.string().url().optional(),
   AI_SERVICE_TOKEN: z.string().min(32, 'AI_SERVICE_TOKEN must be at least 32 characters').optional(),
+  // Section 12: the data platform's token for GET /analytics/events. Unset: the endpoint is off.
+  ANALYTICS_EXPORT_TOKEN: z.string().min(32, 'ANALYTICS_EXPORT_TOKEN must be at least 32 characters').optional(),
+  // Days an analytics event is kept here after it happened (the data platform keeps its own copy).
+  ANALYTICS_OUTBOX_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   AI_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(45000),
   CLINICAL_CONTENT_DIR: z.string().default('../isanomed-clinical'),
   SYMPTOM_VOCABULARY: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/).default('symptom-vocabulary@0.1.0'),
@@ -172,6 +176,10 @@ export const config = {
     intakesPerPatientPerDay: envVars.INTAKES_PER_PATIENT_PER_DAY,
     redFlagRules: envVars.RED_FLAG_RULES,
     vitalSignRules: envVars.VITAL_SIGN_RULES,
+  },
+  analytics: {
+    exportToken: envVars.ANALYTICS_EXPORT_TOKEN,
+    outboxRetentionDays: envVars.ANALYTICS_OUTBOX_RETENTION_DAYS,
   },
   monitoring: {
     intervalSeconds: envVars.MONITOR_INTERVAL_SECONDS,

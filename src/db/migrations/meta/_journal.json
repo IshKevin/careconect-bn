@@ -127,6 +127,13 @@
       "when": 1798209802961,
       "tag": "0017_platform_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798296202961,
+      "tag": "0018_analytics_outbox",
+      "breakpoints": true
     }
   ]
 }
