@@ -15,7 +15,7 @@ import { ORGANIZATION_TYPES } from '../db/schemas/organizations';
 import { listRefunds } from '../services/refund.service';
 import { getReconciliationRun, listReconciliationRuns, runReconciliation } from '../services/reconciliation.service';
 import { ValidationError } from '../utils/errors';
-import { auditActivity } from '../middleware/auditMiddleware';
+import { auditActivity, auditRead } from '../middleware/auditMiddleware';
 
 const facilityFields = {
   organizationId: z.string().uuid(),
@@ -83,7 +83,8 @@ router.delete('/users/:user_id', adminOnly, AdminController.deleteUser);
 router.get('/metrics/overview', adminOnly, AdminController.getSystemMetrics);
 router.get('/settings', adminOnly, AdminController.getSystemSettings);
 router.patch('/settings', adminOnly, AdminController.updateSystemSettings);
-router.get('/audit-logs', adminOnly, AdminController.getAuditLogs);
+// AD09: reading the audit trail is itself audited.
+router.get('/audit-logs', requireAuth, requireRole(['admin', 'super_admin']), auditRead, AdminController.getAuditLogs);
 router.post('/reports/generate', adminOnly, AdminController.triggerReportGeneration);
 
 // Admin dashboard: real counts, revenue and queues.

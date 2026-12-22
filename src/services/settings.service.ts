@@ -1,8 +1,12 @@
 import { z } from 'zod';
-import { eq } from 'drizzle-orm';
+import * as bcrypt from 'bcrypt';
+import { desc, eq } from 'drizzle-orm';
 import { db } from '../config/database';
 import { systemSettings } from '../db/schemas/system-settings';
+import { settingsChanges } from '../db/schemas/platform-admin';
+import { users } from '../db/schemas/users';
 import { logger } from '../config/logger';
+import { AuthorizationError, ValidationError } from '../utils/errors';
 
 // Admin-editable settings, stored in system_settings (one row). Each one has a real effect:
 // - supportEmail: shown to users (GET /misc/configuration).
@@ -77,23 +81,78 @@ export const getSettings = async (): Promise<SettingsView> => {
   }
 };
 
-export const updateSettings = async (input: unknown, adminUserId: string): Promise<SettingsView> => {
-  const changes = settingsSchema.partial().strict().parse(input);
+// AD06: changes that affect safety, access or every user need the admin to re-enter their password
+// and give a reason. Switching an AI capability off is kept quick (a reason only), because it is the
+// safe direction; switching it back on, and changing the emergency number, need a super admin.
+export const SENSITIVE_SETTINGS: (keyof SystemSettings)[] = [
+  'allowSelfSignup',
+  'emailNotifications',
+  'maintenanceMode',
+  'aiExtractEnabled',
+  'aiInterviewEnabled',
+  'aiSummaryEnabled',
+  'emergencyNumber',
+  'emergencyEscalationMinutes',
+];
+const AI_SWITCHES: (keyof SystemSettings)[] = ['aiExtractEnabled', 'aiInterviewEnabled', 'aiSummaryEnabled'];
+const SUPER_ADMIN_ONLY = (key: keyof SystemSettings, to: unknown) => (AI_SWITCHES.includes(key) && to === true) || key === 'emergencyNumber';
+
+export interface SettingsActor {
+  userId: string;
+  userType: string;
+}
+
+/** Re-checks the signed-in admin's password. A wrong password is a 403, not a 401, so the app does not sign them out. */
+export const assertStepUp = async (userId: string, password: string | undefined) => {
+  if (!password) throw new AuthorizationError('Enter your password to confirm this change');
+  const [u] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.userId, userId)).limit(1);
+  if (!u || !(await bcrypt.compare(password, u.hash))) throw new AuthorizationError('Password is not correct');
+};
+
+export const updateSettings = async (
+  input: unknown,
+  actor: SettingsActor,
+  confirm: { password?: string; reason?: string } = {},
+): Promise<SettingsView> => {
+  const requested = settingsSchema.partial().strict().parse(input);
   const current = await getSettings();
   const { updatedAt: _ignored, ...currentSettings } = current;
-  const next = settingsSchema.parse({ ...currentSettings, ...changes });
-  const now = new Date();
+  const next = settingsSchema.parse({ ...currentSettings, ...requested });
 
-  await db
-    .insert(systemSettings)
-    .values({ id: 1, settings: next, updatedBy: adminUserId, updatedAt: now })
-    .onConflictDoUpdate({ target: systemSettings.id, set: { settings: next, updatedBy: adminUserId, updatedAt: now } });
+  const changes: Record<string, { from: unknown; to: unknown }> = {};
+  for (const key of Object.keys(requested) as (keyof SystemSettings)[]) {
+    if (currentSettings[key] !== next[key]) changes[key] = { from: currentSettings[key], to: next[key] };
+  }
+  const changedKeys = Object.keys(changes) as (keyof SystemSettings)[];
+  if (!changedKeys.length) return current;
+
+  const sensitive = changedKeys.filter((k) => SENSITIVE_SETTINGS.includes(k));
+  const onlyDisablingAi = sensitive.length > 0 && sensitive.every((k) => AI_SWITCHES.includes(k) && changes[k].to === false);
+  const reason = confirm.reason?.trim();
+  if (sensitive.length && !reason) throw new ValidationError('Give a reason for this change');
+  if (changedKeys.some((k) => SUPER_ADMIN_ONLY(k, changes[k].to)) && actor.userType !== 'super_admin') {
+    throw new AuthorizationError('Only a super admin can switch AI back on or change the emergency number');
+  }
+  const stepUp = sensitive.length > 0 && !onlyDisablingAi;
+  if (stepUp) await assertStepUp(actor.userId, confirm.password);
+
+  const now = new Date();
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(systemSettings)
+      .values({ id: 1, settings: next, updatedBy: actor.userId, updatedAt: now })
+      .onConflictDoUpdate({ target: systemSettings.id, set: { settings: next, updatedBy: actor.userId, updatedAt: now } });
+    await tx.insert(settingsChanges).values({ changes, reason: reason || null, stepUp, changedBy: actor.userId, changedAt: now });
+  });
 
   const value: SettingsView = { ...next, updatedAt: now.toISOString() };
   cache = { value, at: Date.now() };
-  logger.info(`System settings updated by ${adminUserId}: ${Object.keys(changes).join(', ') || 'no changes'}`);
+  logger.info(`System settings updated by ${actor.userId}: ${changedKeys.join(', ')}`);
   return value;
 };
+
+export const settingsHistory = async (limit = 100) =>
+  db.select().from(settingsChanges).orderBy(desc(settingsChanges.changedAt)).limit(Math.min(limit, 500));
 
 /** Settings anyone may see (no admin details). */
 export const publicSettings = (s: SettingsView) => ({

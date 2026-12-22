@@ -28,6 +28,7 @@ import { AuthenticationError, AuthorizationError, ConflictError, NotFoundError, 
 import { canReadMedicalRecord } from './access.service';
 import { openCaseForReferral, syncAwaitingInfo, type Actor } from './clinical-case.service';
 import { addToCareTeam, assertVerified, nameOf, professionalStatus } from './professional.service';
+import { releaseCheck } from './clinical-release.service';
 
 // CL10-CL15: assessments, prescriptions, referrals and follow-up tasks.
 
@@ -157,7 +158,7 @@ export const medicineCatalog = (): Catalog => {
       throw new PrescribingUnavailableError('Prescribing is not available: the medicines list is not configured');
     }
   }
-  if (catalogCache.status === 'retired' || (catalogCache.status === 'draft' && !config.clinicalContent.allowDraft)) {
+  if (!releaseCheck(catalogCache).usable) {
     throw new PrescribingUnavailableError('Prescribing is not available until a pharmacist approves the medicines list');
   }
   return catalogCache;

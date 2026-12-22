@@ -14,6 +14,12 @@ import {
 } from '../db/schemas';
 import { getRefundTotals, listRefunds } from './refund.service';
 import { listReconciliationRuns } from './reconciliation.service';
+import { ticketCounts } from './support.service';
+import { incidentCounts } from './incident.service';
+import { listAlerts } from './monitoring.service';
+import { professionalCredentials } from '../db/schemas/clinical';
+import { facilityServices } from '../db/schemas/facility-workspace';
+import { labTests } from '../db/schemas/pharmacy-lab';
 
 // Dashboards use Rwanda local dates. Money is summed in cents to avoid float drift.
 const KIGALI = 'Africa/Kigali';
@@ -379,6 +385,21 @@ export const adminDashboard = async () => {
 
   const [lastRun] = await listReconciliationRuns(1);
 
+  // AD01: what is waiting on an admin, with where to go for each.
+  const pendingOf = async (table: typeof professionalCredentials | typeof facilityServices | typeof labTests, status: string) => {
+    const [row] = await db.select({ n: count() }).from(table).where(eq(table.status, status as never));
+    return row?.n ?? 0;
+  };
+  const [credentialsPending, servicesPending, labTestsPending, tickets, incidents, firingAlerts] = await Promise.all([
+    pendingOf(professionalCredentials, 'pending'),
+    pendingOf(facilityServices, 'pending_approval'),
+    pendingOf(labTests, 'pending_approval'),
+    ticketCounts(),
+    incidentCounts(),
+    listAlerts('firing'),
+  ]);
+  const registrationsPending = facilityRows.find((r) => r.status === 'pending')?.n ?? 0;
+
   const toMap = <T extends { n: number }>(rows: (T & { status?: string | null; userType?: string })[], key: 'status' | 'userType') =>
     Object.fromEntries(rows.map((r) => [r[key] ?? 'unknown', r.n]));
 
@@ -410,6 +431,16 @@ export const adminDashboard = async () => {
     facilities: {
       byStatus: toMap(facilityRows, 'status'),
       toReview: facilitiesToReview,
+    },
+    workWaiting: {
+      credentials: credentialsPending,
+      facilityRegistrations: registrationsPending,
+      facilityServices: servicesPending,
+      labTests: labTestsPending,
+      refunds: pendingRefunds.length,
+      supportTickets: tickets,
+      incidents,
+      serviceAlerts: firingAlerts.map((a) => ({ alertId: a.alertId, checkKey: a.checkKey, detail: a.detail, startedAt: a.startedAt })),
     },
     reconciliation: lastRun
       ? {

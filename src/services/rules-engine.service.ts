@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { releaseCheck } from './clinical-release.service';
 import path from 'path';
 import { z } from 'zod';
 import { config } from '../config/env';
@@ -124,7 +125,7 @@ export const loadRuleSet = (ref: string, opts: { allowDraft?: boolean } = {}): R
     }
   }
   const allowDraft = opts.allowDraft ?? config.clinicalContent.allowDraft;
-  if (ruleSet.status === 'retired' || (ruleSet.status === 'draft' && !allowDraft)) {
+  if (!releaseCheck(ruleSet, allowDraft).usable) {
     logger.warn(`Rule set ${ref} is ${ruleSet.status} and not allowed here`);
     return null;
   }

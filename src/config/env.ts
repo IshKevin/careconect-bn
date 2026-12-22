@@ -60,6 +60,8 @@ const envSchema = z.object({
   VITAL_SIGN_RULES: z.string().default('measurements/vital-signs@0.1.0'),
   // EM13: how often unacknowledged emergency alerts are checked for escalation (0 turns it off).
   ESCALATION_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(60),
+  // AD13: how often the alert worker runs the service checks (0 turns it off).
+  MONITOR_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(120),
   INTAKES_PER_PATIENT_PER_DAY: z.coerce.number().int().min(1).max(100).default(10),
 
   // Resend (https://resend.com)
@@ -170,6 +172,9 @@ export const config = {
     intakesPerPatientPerDay: envVars.INTAKES_PER_PATIENT_PER_DAY,
     redFlagRules: envVars.RED_FLAG_RULES,
     vitalSignRules: envVars.VITAL_SIGN_RULES,
+  },
+  monitoring: {
+    intervalSeconds: envVars.MONITOR_INTERVAL_SECONDS,
   },
   emergency: {
     escalationIntervalSeconds: envVars.ESCALATION_INTERVAL_SECONDS,

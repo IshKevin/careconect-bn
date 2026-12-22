@@ -7,7 +7,16 @@ export interface AuditLogQuery {
   limit?: unknown;
   startDate?: unknown;
   endDate?: unknown;
+  /** AD09 filters. */
+  actorId?: unknown;
+  subjectId?: unknown;
+  action?: unknown;
+  outcome?: unknown;
+  actorRole?: unknown;
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const uuidOrUndefined = (value: unknown) => (typeof value === 'string' && UUID.test(value) ? value.toLowerCase() : undefined);
 
 const positiveInteger = (value: unknown, fallback: number): number => {
   const parsed = typeof value === 'string' || typeof value === 'number' ? Number(value) : NaN;
@@ -76,6 +85,26 @@ export const listAuditEvents = async (query: AuditLogQuery) => {
     conditions.push(lt(auditLogs.timestamp, endExclusive));
   }
 
+  const actorId = uuidOrUndefined(query.actorId);
+  if (actorId) conditions.push(eq(auditLogs.userId, actorId));
+  const subjectId = uuidOrUndefined(query.subjectId);
+  if (subjectId) {
+    // The person the action was about: recorded as subjectUserId, or any id in the target.
+    conditions.push(
+      sql`(${auditLogs.details}->>'subjectUserId' = ${subjectId} OR EXISTS (SELECT 1 FROM jsonb_each_text(coalesce(${auditLogs.details}->'target', '{}'::jsonb)) t WHERE lower(t.value) = ${subjectId}))`,
+    );
+  }
+  if (typeof query.action === 'string' && query.action.trim()) {
+    const term = query.action.trim().slice(0, 100).replace(/[\\%_]/g, (c) => `\\${c}`);
+    conditions.push(sql`${auditLogs.action} ILIKE ${`%${term}%`}`);
+  }
+  if (query.outcome === 'success' || query.outcome === 'failed' || query.outcome === 'in_progress') {
+    conditions.push(sql`${auditLogs.details}->>'outcome' = ${query.outcome}`);
+  }
+  if (typeof query.actorRole === 'string' && /^[a-z_]{2,30}$/.test(query.actorRole)) {
+    conditions.push(sql`${auditLogs.details}->>'actorRole' = ${query.actorRole}`);
+  }
+
   const where = conditions.length ? and(...conditions) : undefined;
   const [rows, countRows] = await Promise.all([
     db
@@ -97,6 +126,6 @@ export const listAuditEvents = async (query: AuditLogQuery) => {
       details: row.details,
       ipAddress: row.ipAddress,
     })),
-    pagination: { page, limit, count: countRows[0].count },
+    pagination: { page, limit, count: Number(countRows[0].count) },
   };
 };

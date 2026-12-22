@@ -273,3 +273,4 @@ export type { EmergencyCase, TriageLevel, CaseLevel, CaseStatus, SignalSource, C
 export * from './clinical';
 export * from './facility-workspace';
 export * from './pharmacy-lab';
+export * from './platform-admin';

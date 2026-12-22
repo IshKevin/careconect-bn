@@ -28,6 +28,7 @@ import { assertLicensedOperational, kigaliToday } from './facility-registry.serv
 import { notifyFacilityRoles, notifyUsers } from './facility-notification.service';
 import { checkIntegrity, medicineCatalog } from './clinical-orders.service';
 import { assertVerified, hasVerifiedLicence, nameOf, professionalStatus } from './professional.service';
+import { assertFeature } from './feature-flag.service';
 
 // Section 10, pharmacy (PH01-PH12).
 //
@@ -177,6 +178,7 @@ export const sendPrescription = async (patientUserId: string, input: SendPrescri
   const { facility } = context;
   if (input.fulfilment === 'collection' && !facility.offersCollection) throw new ValidationError(`${facility.name} does not offer collection`);
   if (input.fulfilment === 'delivery') {
+    await assertFeature('pharmacy_delivery', 'patient');
     if (!facility.offersDelivery) throw new ValidationError(`${facility.name} does not deliver`);
     if (!input.deliveryAddress?.trim()) throw new ValidationError('Give a delivery address');
     const districts = facility.deliveryDistricts ?? [];

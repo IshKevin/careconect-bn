@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAuth, requireRole } from '../middleware/authMiddleware';
 import { auditActivity, auditRead } from '../middleware/auditMiddleware';
 import { ValidationError } from '../utils/errors';
+import { requireFeature } from '../services/feature-flag.service';
 import { PHARMACY_ORDER_STATUSES, RESULT_FLAGS } from '../db/schemas';
 import {
   cancelMyPharmacyOrder,
@@ -99,7 +100,7 @@ export const pharmacyRouter = Router();
 pharmacyRouter.get('/directory', requireAuth, handle((req) =>
   pharmacyDirectory(parse(z.object({ district: optional(100), deliversTo: optional(100), q: optional(100) }), req.query))));
 
-pharmacyRouter.post('/orders', requireAuth, patientOnly, auditActivity, handle((req) =>
+pharmacyRouter.post('/orders', requireAuth, patientOnly, requireFeature('pharmacy_orders'), auditActivity, handle((req) =>
   sendPrescription(req.user!.userId, parse(z.object({
     prescriptionId: uuid,
     facilityId: uuid,
@@ -258,7 +259,7 @@ clinicalPharmacyLabRouter.get('/substitutions', requireAuth, doctorOnly, handle(
 clinicalPharmacyLabRouter.post('/substitutions/:requestId/decide', requireAuth, doctorOnly, auditActivity, handle((req) =>
   decideSubstitution(actor(req), id(req, 'requestId'), parse(z.object({ decision: z.enum(['approved', 'declined']), note: optional(500) }).strict(), req.body) as { decision: 'approved' | 'declined'; note?: string })));
 
-clinicalPharmacyLabRouter.post('/lab-orders', requireAuth, doctorOnly, auditActivity, handle(async (req, res) => {
+clinicalPharmacyLabRouter.post('/lab-orders', requireAuth, doctorOnly, requireFeature('lab_ordering'), auditActivity, handle(async (req, res) => {
   const input = parse(z.object({
     patientUserId: uuid,
     facilityId: uuid,

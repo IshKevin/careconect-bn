@@ -120,6 +120,13 @@
       "when": 1798123402961,
       "tag": "0016_pharmacy_laboratory",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798209802961,
+      "tag": "0017_platform_admin",
+      "breakpoints": true
     }
   ]
 }

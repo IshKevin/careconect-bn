@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { releaseCheck } from './clinical-release.service';
 import path from 'path';
 import { z } from 'zod';
 import { config } from '../config/env';
@@ -95,7 +96,8 @@ export const loadGraph = (id: string, version: string, opts: { allowDraft?: bool
     cache.set(key, graph);
   }
   const allowDraft = opts.allowDraft ?? config.clinicalContent.allowDraft;
-  if (graph.status === 'retired' || (graph.status === 'draft' && !allowDraft)) {
+  // AD08: approved content also needs its approval record.
+  if (!releaseCheck(graph, allowDraft).usable) {
     throw new IntakeUnavailableError('Online intake is waiting for clinical approval of its questions. Please book an appointment directly.');
   }
   return graph;
@@ -239,7 +241,7 @@ export const warningRecheckMap = (): Map<string, string> => {
   try {
     const file = path.join(contentRoot(), 'clinical-content', id, `${version}.json`);
     const parsed = vocabularySchema.parse(JSON.parse(fs.readFileSync(file, 'utf8')));
-    if (parsed.status === 'retired' || (parsed.status === 'draft' && !config.clinicalContent.allowDraft)) {
+    if (!releaseCheck({ id, version, status: parsed.status }).usable) {
       logger.warn(`Symptom vocabulary ${key} is ${parsed.status}; warning re-checks are off`);
     } else {
       for (const s of parsed.symptoms) if (s.recheckWarningOption) recheck.set(s.code, s.recheckWarningOption);

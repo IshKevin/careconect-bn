@@ -25,6 +25,7 @@ import intakeRouter, { aiAdminRouter } from './intake.router';
 import emergencyRouter, { patientEmergencyRouter } from './emergency.router';
 import clinicalRouter, { patientClinicalRouter } from './clinical.router';
 import { clinicalPharmacyLabRouter, laboratoryRouter, pharmacyRouter } from './pharmacy-lab.router';
+import { aiConfigRouter, incidentRouter, platformAdminRouter, supportRouter } from './platform-admin.router';
 import { authRateLimit } from '../middleware/rateLimit';
 
 const router = Router();
@@ -42,6 +43,10 @@ router.use(`/api/${config.apiVersion}/clinical`, clinicalRouter);
 router.use(`/api/${config.apiVersion}/pharmacy`, pharmacyRouter);
 router.use(`/api/${config.apiVersion}/laboratory`, laboratoryRouter);
 router.use(`/api/${config.apiVersion}/admin/ai`, aiAdminRouter);
+router.use(`/api/${config.apiVersion}/admin/ai`, aiConfigRouter);
+router.use(`/api/${config.apiVersion}/admin`, platformAdminRouter);
+router.use(`/api/${config.apiVersion}/support`, supportRouter);
+router.use(`/api/${config.apiVersion}/incidents`, incidentRouter);
 router.use(`/api/${config.apiVersion}/emergency-contacts`, authRateLimit, emergencyContactPublicRouter);
 router.use(`/api/${config.apiVersion}/public`, publicRouter);
 router.use(`/api/${config.apiVersion}/doctors`, doctorRouter);

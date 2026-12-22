@@ -1,14 +1,18 @@
-import { Router } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { AppointmentController } from '../controllers/appointment.controller';
 import { requireAuth, requireAdmin } from '../middleware/authMiddleware';
 import { requireRole } from '../middleware/roleMiddleware';
 import { auditActivity } from '../middleware/auditMiddleware';
+import { requireFeature } from '../services/feature-flag.service';
 
 const router = Router();
 const appointmentController = new AppointmentController();
 
 // Patient endpoints
-router.post('/book', requireAuth, requireRole(['patient', 'sponsor']), appointmentController.bookAppointment.bind(appointmentController));
+// AD14: booking a facility's service can be switched off; booking a doctor directly cannot.
+const facilityBookingFlag = (req: Request, res: Response, next: NextFunction) =>
+  req.body?.serviceId ? requireFeature('facility_booking')(req, res, next) : next();
+router.post('/book', requireAuth, requireRole(['patient', 'sponsor']), facilityBookingFlag, appointmentController.bookAppointment.bind(appointmentController));
 router.get('/my-appointments', requireAuth, requireRole(['patient']), appointmentController.getMyAppointments.bind(appointmentController));
 router.put('/:appointmentId/reschedule', requireAuth, requireRole(['patient', 'sponsor']), auditActivity, appointmentController.rescheduleAppointment.bind(appointmentController));
 router.put('/:appointmentId/cancel', requireAuth, requireRole(['patient', 'sponsor']), auditActivity, appointmentController.cancelAppointment.bind(appointmentController));

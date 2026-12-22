@@ -1,6 +1,7 @@
 import { and, eq, gte, isNull, lte, sql } from 'drizzle-orm';
 import { db } from '../config/database';
 import { logger } from '../config/logger';
+import { beat, registerWorker } from './worker-heartbeat';
 import { appointments, doctors, patientPreferences, patients, userProfiles, users } from '../db/schemas';
 import { emailService, EmailTemplateName } from './email.service';
 
@@ -129,10 +130,18 @@ let timer: NodeJS.Timeout | null = null;
 /** Started from index.ts. REMINDER_INTERVAL_MINUTES=0 turns the worker off. */
 export const startReminderWorker = (intervalMinutes: number) => {
   if (timer || intervalMinutes <= 0) return;
+  registerWorker('appointment-reminders', intervalMinutes * 60_000);
   const run = () =>
     sendDueReminders()
-      .then((result) => result.sent && logger.info(`Appointment reminders sent: ${result.sent}`))
-      .catch((error) => logger.error('Reminder run failed', { error: error instanceof Error ? error.message : String(error) }));
+      .then((result) => {
+        beat('appointment-reminders', true);
+        if (result.sent) logger.info(`Appointment reminders sent: ${result.sent}`);
+      })
+      .catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        beat('appointment-reminders', false, message);
+        logger.error('Reminder run failed', { error: message });
+      });
   timer = setInterval(run, intervalMinutes * 60_000);
   timer.unref();
   setTimeout(run, 30_000).unref();

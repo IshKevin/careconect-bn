@@ -6,7 +6,7 @@ import { isDemoEmail } from '../db/demo-accounts';
 import { getSettings } from './settings.service';
 
 // Sent even when an admin turns appointment and payment emails off.
-const SECURITY_TEMPLATES = new Set<string>(['password-reset', 'email-verify', 'emergency-contact-alert', 'emergency-responder-alert']);
+const SECURITY_TEMPLATES = new Set<string>(['password-reset', 'email-verify', 'emergency-contact-alert', 'emergency-responder-alert', 'service-alert', 'incident-alert']);
 import { config } from '../config/env';
 import { logger } from '../config/logger';
 
@@ -26,7 +26,10 @@ export type EmailTemplateName =
   | 'emergency-contact-alert'
   | 'emergency-responder-alert'
   | 'new-message'
-  | 'facility-update';
+  | 'facility-update'
+  | 'support-update'
+  | 'service-alert'
+  | 'incident-alert';
 
 export interface RenderedEmail {
   subject: string;
@@ -101,6 +104,35 @@ export const templates: Record<EmailTemplateName, (data: Record<string, string>)
   }),
 
   // FA12: an operational notice to facility staff. Only the title is sent, never patient or clinical details.
+  // Section 11. Support updates name the ticket only; the message itself stays in the app.
+  'support-update': ({ number, title, link }) => ({
+    subject: `Support request #${number}: ${title}`,
+    html: layout(
+      `Support request #${number}`,
+      `<p>${escapeHtml(title)}.</p>
+       <p><a href="${escapeHtml(link)}">Sign in to see it</a>.</p>`,
+    ),
+    text: `Support request #${number}: ${title}. Sign in to see it: ${link}`,
+  }),
+  'service-alert': ({ check, state, detail, link }) => ({
+    subject: `IsanoMed ${state === 'resolved' ? 'recovered' : 'alert'}: ${check}`,
+    html: layout(
+      state === 'resolved' ? `${check} has recovered` : `${check} is failing`,
+      `<p>${escapeHtml(detail)}</p>
+       <p><a href="${escapeHtml(link)}">Open service monitoring</a>.</p>`,
+    ),
+    text: `${state === 'resolved' ? `${check} has recovered` : `${check} is failing`}. ${detail} ${link}`,
+  }),
+  // The incident's own text may mention a patient, so it stays in the app.
+  'incident-alert': ({ number, severity, link }) => ({
+    subject: `Safety incident #${number} (${severity})`,
+    html: layout(
+      `Safety incident #${number}`,
+      `<p>A ${escapeHtml(severity)} safety incident needs attention.</p>
+       <p><a href="${escapeHtml(link)}">Sign in to see it</a>.</p>`,
+    ),
+    text: `A ${severity} safety incident (#${number}) needs attention. Sign in to see it: ${link}`,
+  }),
   'facility-update': ({ facilityName, title, link }) => ({
     subject: `${facilityName}: ${title}`,
     html: layout(
@@ -207,6 +239,22 @@ export interface SendResult {
   reason?: string;
 }
 
+/**
+ * Recent send outcomes, kept in memory for monitoring (AD13). Only attempts that reached the
+ * provider count; skipped sends (demo addresses, notifications off) are not failures.
+ */
+const recentSends: { at: number; ok: boolean }[] = [];
+const noteSend = (ok: boolean) => {
+  recentSends.push({ at: Date.now(), ok });
+  if (recentSends.length > 500) recentSends.splice(0, recentSends.length - 500);
+};
+export const emailSendStats = (windowMinutes = 60) => {
+  const since = Date.now() - windowMinutes * 60_000;
+  const recent = recentSends.filter((s) => s.at >= since);
+  const failed = recent.filter((s) => !s.ok).length;
+  return { windowMinutes, attempted: recent.length, failed, configured: !!config.email.resendApiKey };
+};
+
 export class EmailService {
   private client: Resend | null;
 
@@ -272,13 +320,17 @@ export class EmailService {
           options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : undefined,
         );
 
-        if (!error) return { status: 'accepted', providerMessageId: data?.id };
+        if (!error) {
+          noteSend(true);
+          return { status: 'accepted', providerMessageId: data?.id };
+        }
         logger.error(`Resend error on attempt ${attempt}: ${error.message}`);
       } catch (error) {
         logger.error(`Resend request failed on attempt ${attempt}`, error);
       }
       await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
     }
+    noteSend(false);
     return { status: 'failed', reason: 'provider_error' };
   }
 }

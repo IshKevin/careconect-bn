@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAuth, requireAdmin, requireRole } from '../middleware/authMiddleware';
 import { auditActivity, auditRead } from '../middleware/auditMiddleware';
 import { ValidationError } from '../utils/errors';
+import { requireFeature } from '../services/feature-flag.service';
 import { CREDENTIAL_KINDS, SAFETY_EVENT_TYPES, TASK_KINDS, URGENCIES } from '../db/schemas';
 import { assertCanReadMedicalRecord } from '../services/access.service';
 import { addMeasurement, type MeasurementInput } from '../services/measurement.service';
@@ -371,13 +372,14 @@ const messagesRouter = (r: Router, guard: RequestHandler) => {
     '/messages',
     requireAuth,
     guard,
+    requireFeature('patient_messaging'),
     auditActivity,
     wrap((req) =>
       startThread(me(req), parse(z.object({ patientUserId: uuid.optional(), clinicianUserId: uuid.optional(), caseId: uuid.optional(), subject: text(200), body: text(4000) }), req.body) as never),
     201),
   );
   r.get('/messages/:threadId', requireAuth, guard, wrap((req) => getThread(me(req), id(req, 'threadId'))));
-  r.post('/messages/:threadId', requireAuth, guard, auditActivity, wrap((req) => reply(me(req), id(req, 'threadId'), parse(z.object({ body: text(4000) }), req.body) as never), 201));
+  r.post('/messages/:threadId', requireAuth, guard, requireFeature('patient_messaging'), auditActivity, wrap((req) => reply(me(req), id(req, 'threadId'), parse(z.object({ body: text(4000) }), req.body) as never), 201));
 };
 messagesRouter(router, clinician);
 router.post('/messages/:threadId/close', requireAuth, clinician, auditActivity, wrap((req) => closeThread(me(req), id(req, 'threadId'))));

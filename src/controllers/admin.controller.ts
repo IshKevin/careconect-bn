@@ -70,7 +70,18 @@ export const getSystemSettings = async (_req: Request, res: Response, next: Next
 
 export const updateSystemSettings = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const data = await updateSettings(req.body, req.user!.userId);
+        // AD06: password and reason travel with the request but are not settings.
+        const { password, reason, ...changes } = (req.body ?? {}) as Record<string, unknown>;
+        const before = await getSettings();
+        const data = await updateSettings(changes, { userId: req.user!.userId, userType: req.user!.userType }, {
+            password: typeof password === 'string' ? password : undefined,
+            reason: typeof reason === 'string' ? reason : undefined,
+        });
+        res.locals.auditChanges = Object.fromEntries(
+            Object.keys(changes)
+                .filter((k) => (before as unknown as Record<string, unknown>)[k] !== (data as unknown as Record<string, unknown>)[k])
+                .map((k) => [k, { from: (before as unknown as Record<string, unknown>)[k], to: (data as unknown as Record<string, unknown>)[k] }]),
+        );
         res.json({ success: true, data });
     } catch (err) {
         if (err instanceof ZodError) {

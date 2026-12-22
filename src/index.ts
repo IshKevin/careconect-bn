@@ -5,6 +5,8 @@ import { testConnection, closeConnection } from './config/database';
 import { logger } from './config/logger';
 import { attachVideoSignaling } from './realtime/video-signaling';
 import { runReconciliation } from './services/reconciliation.service';
+import { startMonitorWorker } from './services/monitoring.service';
+import { beat, registerWorker } from './services/worker-heartbeat';
 import { startReminderWorker } from './services/appointment-notify.service';
 import { startEscalationWorker } from './services/emergency.service';
 
@@ -47,14 +49,21 @@ const startServer = async (): Promise<void> => {
     // PAY-07: scheduled reconciliation (off when RECONCILIATION_INTERVAL_HOURS=0).
     if (config.reconciliation.intervalHours > 0) {
       const everyMs = config.reconciliation.intervalHours * 60 * 60 * 1000;
+      registerWorker('payment-reconciliation', everyMs);
       setInterval(() => {
-        runReconciliation('schedule').catch((error) => logger.error('Scheduled reconciliation failed', error));
+        runReconciliation('schedule')
+          .then(() => beat('payment-reconciliation', true))
+          .catch((error) => {
+            beat('payment-reconciliation', false, error instanceof Error ? error.message : String(error));
+            logger.error('Scheduled reconciliation failed', error);
+          });
       }, everyMs).unref();
     }
 
     // PC04: appointment reminders (off when REMINDER_INTERVAL_MINUTES=0).
     startReminderWorker(config.reminders.intervalMinutes);
     startEscalationWorker(config.emergency.escalationIntervalSeconds);
+    startMonitorWorker(config.monitoring.intervalSeconds);
 
     // Graceful shutdown handlers
     const gracefulShutdown = async (signal: string): Promise<void> => {

@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { db } from '../config/database';
 import { config } from '../config/env';
 import { logger } from '../config/logger';
+import { beat, registerWorker } from './worker-heartbeat';
 import {
   emergencyCaseEvents,
   emergencyCases,
@@ -405,10 +406,18 @@ let timer: NodeJS.Timeout | null = null;
 /** Started from index.ts. ESCALATION_INTERVAL_SECONDS=0 turns the worker off. */
 export const startEscalationWorker = (intervalSeconds: number) => {
   if (timer || intervalSeconds <= 0) return;
+  registerWorker('emergency-escalation', intervalSeconds * 1000);
   const run = () =>
     escalateDueCases()
-      .then((r) => (r.escalated || r.flagged) && logger.warn('Emergency escalation run', r))
-      .catch((error) => logger.error('Emergency escalation run failed', { error: error instanceof Error ? error.message : String(error) }));
+      .then((r) => {
+        beat('emergency-escalation', true);
+        if (r.escalated || r.flagged) logger.warn('Emergency escalation run', r);
+      })
+      .catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        beat('emergency-escalation', false, message);
+        logger.error('Emergency escalation run failed', { error: message });
+      });
   timer = setInterval(run, intervalSeconds * 1000);
   timer.unref();
 };
