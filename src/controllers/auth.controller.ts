@@ -57,7 +57,16 @@ export class AuthController {
     const startTime = Date.now();
     try {
       const data = userLoginSchema.parse(req.body);
-      const result = await this.authService.login(data);
+      let result;
+      try {
+        result = await this.authService.login(data, { userAgent: req.get('User-Agent'), ipAddress: req.ip });
+      } catch (loginError) {
+        // Failed sign-ins are security events (PF17). The attempted address is kept, never the password.
+        if (isAppError(loginError)) {
+          await this.recordAuthActivity(req, undefined, loginError.statusCode, { attemptedEmail: data.email.trim().toLowerCase() });
+        }
+        throw loginError;
+      }
       await this.recordAuthActivity(req, result.user.userId, 200);
       return res
         .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
@@ -128,14 +137,14 @@ export class AuthController {
   async logout(req: Request, res: Response): Promise<Response> {
     const startTime = Date.now();
     try {
-      const token = req.header('Authorization')?.replace('Bearer ', '');
-      if (!token) {
+      const sessionId = req.user?.sessionId;
+      if (!sessionId) {
         return res
           .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
           .status(400)
           .json({ success: false, message: 'Token is required', requestId: req.requestId });
       }
-      await this.authService.logout(token);
+      await this.authService.logout(sessionId);
       await this.recordAuthActivity(req, req.user?.userId, 204);
       return res
         .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
@@ -161,10 +170,20 @@ export class AuthController {
     }
   }
 
-  private async recordAuthActivity(req: Request, userId: string | undefined, statusCode: number): Promise<void> {
+  private async recordAuthActivity(
+    req: Request,
+    userId: string | undefined,
+    statusCode: number,
+    details: Record<string, unknown> = {},
+  ): Promise<void> {
     const action = `${req.method} ${req.baseUrl}${req.route?.path ?? req.path}`;
     try {
-      const logId = await recordAuditEvent({ userId, action, ipAddress: req.ip });
+      const logId = await recordAuditEvent({
+        userId,
+        action,
+        ipAddress: req.ip,
+        details: { ...details, requestId: req.requestId, userAgent: req.get('User-Agent') },
+      });
       await finishAuditEvent(logId, statusCode);
     } catch (error) {
       logger.error('Failed to record authentication activity', {
@@ -291,7 +310,7 @@ export class AuthController {
           .status(401)
           .json({ success: false, message: 'Authentication required', requestId: req.requestId });
       }
-      await this.authService.changePassword(userId, data);
+      await this.authService.changePassword(userId, data, req.user?.sessionId);
       return res
         .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
         .status(200)

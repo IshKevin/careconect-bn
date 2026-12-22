@@ -1,6 +1,7 @@
+import { createHash } from 'crypto';
 import { withoutPassword } from '../utils/sanitize';
 import { patients } from './../db/schemas/patients';
-import { eq } from 'drizzle-orm';
+import { eq, or, sql } from 'drizzle-orm';
 import { db } from '../config/database';
 import { users, userProfiles, doctors, } from '../db/schemas';
 import {
@@ -18,71 +19,15 @@ import { emailService } from './email.service';
 import { isDemoEmail } from '../db/demo-accounts';
 import { getSettings } from './settings.service';
 import { v4 as uuidv4 } from 'uuid';
-
-// Define the AppError interface (moved from errors.ts to align with controller)
-interface AppError extends Error {
-  statusCode: number;
-  code: string;
-  message: string;
-  details?: any[] | any;
-}
-
-// Define specific error classes
-class AuthenticationError extends Error implements AppError {
-  statusCode: number;
-  code: string;
-  details?: any[] | any;
-
-  constructor(message: string, details?: any) {
-    super(message);
-    this.name = 'AuthenticationError';
-    this.statusCode = 401;
-    this.code = 'AUTH_ERROR';
-    this.details = details;
-  }
-}
-
-class NotFoundError extends Error implements AppError {
-  statusCode: number;
-  code: string;
-  details?: any[] | any;
-
-  constructor(entity: string, details?: any) {
-    super(`${entity} not found`);
-    this.name = 'NotFoundError';
-    this.statusCode = 404;
-    this.code = 'NOT_FOUND';
-    this.details = details;
-  }
-}
-
-class ConflictError extends Error implements AppError {
-  statusCode: number;
-  code: string;
-  details?: any[] | any;
-
-  constructor(message: string, details?: any) {
-    super(message);
-    this.name = 'ConflictError';
-    this.statusCode = 409;
-    this.code = 'CONFLICT';
-    this.details = details;
-  }
-}
-
-class AuthorizationError extends Error implements AppError {
-  statusCode: number;
-  code: string;
-  details?: any[] | any;
-
-  constructor(message: string, details?: any) {
-    super(message);
-    this.name = 'AuthorizationError';
-    this.statusCode = 403;
-    this.code = 'AUTHORIZATION_ERROR';
-    this.details = details;
-  }
-}
+import { AuthenticationError, AuthorizationError, ConflictError, NotFoundError, isUniqueViolation } from '../utils/errors';
+import {
+  createSession,
+  InvalidSessionError,
+  revokeAllUserSessions,
+  revokeSession,
+  rotateSession,
+  SessionContext,
+} from './session.service';
 
 // Updated interface to include doctorId and patientId
 interface LoginResponse extends UserWithProfile {
@@ -90,44 +35,73 @@ interface LoginResponse extends UserWithProfile {
   patientId?: string;
 }
 
+// Account lockout (PF02): after this many wrong passwords in a row the account is locked for a while.
+// The per-IP rate limit alone does not stop guessing spread across many addresses.
+export const MAX_FAILED_LOGINS = 5;
+export const LOCKOUT_MINUTES = 15;
+
+const RESET_TOKEN_PURPOSE = 'password_reset';
+
+/** Email addresses are compared without regard to case or surrounding spaces. */
+export const normalizeEmail = (email: string): string => email.trim().toLowerCase();
+
+export const emailMatches = (email: string) => sql`lower(${users.email}) = ${normalizeEmail(email)}`;
+
+// A reset link only works while the password it was issued for is still the current one,
+// so a link cannot be used twice, and an old link dies when the password changes another way.
+const passwordFingerprint = (passwordHash: string): string =>
+  createHash('sha256').update(passwordHash).digest('hex').slice(0, 32);
+
+// Compared against when the email is unknown, so a missing account takes as long as a wrong password.
+let dummyHash: Promise<string> | undefined;
+const getDummyHash = (): Promise<string> => {
+  dummyHash ??= bcrypt.hash('not-a-real-password', config.encryption.saltRounds);
+  return dummyHash;
+};
+
 export class AuthService {
-  async login(data: UserLogin): Promise<{ accessToken: string; refreshToken: string; user: LoginResponse }> {
+  async login(
+    data: UserLogin,
+    context: SessionContext = {},
+  ): Promise<{ accessToken: string; refreshToken: string; user: LoginResponse }> {
     const { email, password } = data;
 
-    // Find user by email
-    const user = await db.select().from(users).where(eq(users.email, email)).limit(1);
+    const [user] = await db.select().from(users).where(emailMatches(email)).limit(1);
 
-    if (!user[0]) {
+    if (!user) {
+      await bcrypt.compare(password, await getDummyHash());
       throw new AuthenticationError('Invalid email or password');
     }
 
-    // Verify password
-    const isPasswordValid = await bcrypt.compare(password, user[0].passwordHash);
+    if (user.accountLockedUntil && user.accountLockedUntil.getTime() > Date.now()) {
+      throw new AuthenticationError('Too many failed sign-in attempts. Try again later or reset your password.');
+    }
+
+    const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
     if (!isPasswordValid) {
+      await this.recordFailedLogin(user.userId, user.email);
       throw new AuthenticationError('Invalid email or password');
     }
 
     // Check account status
-    if (user[0].accountStatus !== 'active') {
+    if (user.accountStatus !== 'active') {
       throw new AuthorizationError('Account is not active');
     }
 
-    // Update last login
     await db
       .update(users)
-      .set({ lastLogin: new Date() })
-      .where(eq(users.userId, user[0].userId));
+      .set({ lastLogin: new Date(), loginAttempts: '0', accountLockedUntil: null })
+      .where(eq(users.userId, user.userId));
 
     // Get user profile
     const profile = await db
       .select()
       .from(userProfiles)
-      .where(eq(userProfiles.userId, user[0].userId))
+      .where(eq(userProfiles.userId, user.userId))
       .limit(1);
 
-    // Initialize response user object
-    let responseUser: LoginResponse = {
-      ...withoutPassword(user[0]),
+    const responseUser: LoginResponse = {
+      ...withoutPassword(user),
       profile: profile[0]
         ? {
           firstName: profile[0].firstName,
@@ -140,31 +114,29 @@ export class AuthService {
     };
 
     // Get doctorId or patientId based on user type
-    if (user[0].userType === 'doctor') {
+    if (user.userType === 'doctor') {
       const doctor = await db
         .select({ doctorId: doctors.doctorId })
         .from(doctors)
-        .where(eq(doctors.userId, user[0].userId))
+        .where(eq(doctors.userId, user.userId))
         .limit(1);
-      
+
       if (doctor[0]) {
         responseUser.doctorId = doctor[0].doctorId;
       }
-    } else if (user[0].userType === 'patient') {
+    } else if (user.userType === 'patient') {
       const patient = await db
         .select({ patientId: patients.patientId })
         .from(patients)
-        .where(eq(patients.userId, user[0].userId))
+        .where(eq(patients.userId, user.userId))
         .limit(1);
-      
+
       if (patient[0]) {
         responseUser.patientId = patient[0].patientId;
       }
     }
 
-    // Generate tokens
-    const accessToken = this.generateAccessToken(user[0].userId, user[0].userType);
-    const refreshToken = this.generateRefreshToken(user[0].userId);
+    const { accessToken, refreshToken } = await createSession(user, context);
 
     return {
       accessToken,
@@ -173,50 +145,81 @@ export class AuthService {
     };
   }
 
+  private async recordFailedLogin(userId: string, email: string): Promise<void> {
+    // Demo accounts are shared; one visitor must not be able to lock everyone else out.
+    if (isDemoEmail(email)) return;
+
+    const [row] = await db
+      .update(users)
+      .set({
+        loginAttempts: sql`(coalesce(nullif(${users.loginAttempts}, ''), '0')::int + 1)::text`,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.userId, userId))
+      .returning({ loginAttempts: users.loginAttempts });
+
+    if (Number(row?.loginAttempts ?? 0) >= MAX_FAILED_LOGINS) {
+      await db
+        .update(users)
+        .set({ loginAttempts: '0', accountLockedUntil: new Date(Date.now() + LOCKOUT_MINUTES * 60_000) })
+        .where(eq(users.userId, userId));
+    }
+  }
+
   async register(data: UserRegistration): Promise<UserWithProfile> {
-    const { email, phoneNumber, password, userType, firstName, lastName } = data;
+    const { phoneNumber, password, userType, firstName, lastName } = data;
+    const email = normalizeEmail(data.email);
 
     // Admin setting: registrations can be closed (admins can still create accounts).
     if (!(await getSettings()).allowSelfSignup) {
       throw new AuthorizationError('New registrations are closed at the moment. Please contact support.');
     }
 
-    // Check if user exists
-    const existingUser = await db
-      .select()
+    const [existingUser] = await db
+      .select({ userId: users.userId })
       .from(users)
-      .where(eq(users.email, email))
+      .where(or(emailMatches(email), eq(users.phoneNumber, phoneNumber)))
       .limit(1);
 
-    if (existingUser[0]) {
-      throw new ConflictError(`User with email '${email}' already exists`);
+    if (existingUser) {
+      throw new ConflictError('An account with this email address or phone number already exists');
     }
 
     // Hash password
     const passwordHash = await bcrypt.hash(password, config.encryption.saltRounds);
 
-    // Create user
+    // The account and its profile are created together or not at all.
     const userId = uuidv4();
-    await db.insert(users).values({
-      userId,
-      email,
-      phoneNumber,
-      passwordHash,
-      userType,
-      accountStatus: 'active', // to be changed into 'pending_verification', 
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
+    try {
+      await db.transaction(async (tx) => {
+        await tx.insert(users).values({
+          userId,
+          email,
+          phoneNumber,
+          passwordHash,
+          userType,
+          // Protected actions (booking, payments) still require a verified email: see assertEmailVerified.
+          accountStatus: 'active',
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
 
-    // Create user profile
-    await db.insert(userProfiles).values({
-      profileId: uuidv4(),
-      userId,
-      firstName,
-      lastName,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
+        await tx.insert(userProfiles).values({
+          profileId: uuidv4(),
+          userId,
+          firstName,
+          lastName,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+      });
+    } catch (error) {
+      // Two sign-ups with the same email or phone at the same moment: the database decides.
+      if (isUniqueViolation(error)) {
+        throw new ConflictError('An account with this email address or phone number already exists');
+      }
+      throw error;
+    }
 
     const user = await db
       .select()
@@ -242,84 +245,76 @@ export class AuthService {
     };
   }
 
-  async logout(token: string): Promise<void> {
-    // Invalidate token (implementation depends on token management strategy)
-    // For example, add to blacklist or revoke refresh token
+  /** Ends the session the request was made with. */
+  async logout(sessionId: string): Promise<void> {
+    await revokeSession(sessionId, 'logout');
   }
 
   async refreshToken(refreshToken: string): Promise<{ accessToken: string; refreshToken: string }> {
     try {
-      const decoded = jwt.verify(refreshToken, config.jwt.refreshSecret) as { userId: string };
-
-      const user = await db
-        .select()
-        .from(users)
-        .where(eq(users.userId, decoded.userId))
-        .limit(1);
-
-      if (!user[0]) {
-        throw new AuthenticationError('Invalid refresh token');
-      }
-
-      const accessToken = this.generateAccessToken(user[0].userId, user[0].userType);
-      const newRefreshToken = this.generateRefreshToken(user[0].userId);
-
-      return { accessToken, refreshToken: newRefreshToken };
+      const { accessToken, refreshToken: nextRefreshToken } = await rotateSession(refreshToken);
+      return { accessToken, refreshToken: nextRefreshToken };
     } catch (error) {
-      throw new AuthenticationError('Invalid refresh token');
+      if (error instanceof InvalidSessionError) throw new AuthenticationError('Invalid refresh token');
+      throw error;
     }
   }
 
   async forgotPassword(data: ResetPassword): Promise<void> {
-    const user = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, data.email))
-      .limit(1);
+    const [user] = await db.select().from(users).where(emailMatches(data.email)).limit(1);
 
-    if (!user[0]) {
-      return; // Silently fail to prevent email enumeration
+    // Silently do nothing for unknown and shared demo accounts, so the response never reveals which exist.
+    if (!user || isDemoEmail(user.email)) {
+      return;
     }
 
-    const resetToken = this.generateResetToken(user[0].userId);
+    const resetToken = this.generateResetToken(user.userId, user.passwordHash);
     const link = `${config.frontendUrl}/reset-password?token=${encodeURIComponent(resetToken)}`;
 
     // Email failures are logged inside the service and must not reveal whether the account exists.
     await emailService.sendTemplate({
-      to: user[0].email,
+      to: user.email,
       template: 'password-reset',
       data: { link },
     });
   }
 
   async resetPassword(data: ResetPasswordConfirm): Promise<void> {
+    let decoded: { userId?: string; pv?: string; purpose?: string };
     try {
-      const decoded = jwt.verify(data.token, config.jwt.resetSecret) as { userId: string };
-
-      const user = await db
-        .select()
-        .from(users)
-        .where(eq(users.userId, decoded.userId))
-        .limit(1);
-
-      if (!user[0]) {
-        throw new AuthenticationError('Invalid reset token');
-      }
-
-      const passwordHash = await bcrypt.hash(data.newPassword, config.encryption.saltRounds);
-      await db
-        .update(users)
-        .set({
-          passwordHash,
-          updatedAt: new Date(),
-        })
-        .where(eq(users.userId, user[0].userId));
-    } catch (error) {
+      decoded = jwt.verify(data.token, config.jwt.resetSecret, {
+        algorithms: ['HS256'],
+        issuer: config.jwt.issuer,
+        audience: config.jwt.audience,
+      }) as typeof decoded;
+    } catch {
       throw new AuthenticationError('Invalid reset token');
     }
+    if (decoded.purpose !== RESET_TOKEN_PURPOSE || !decoded.userId || !decoded.pv) {
+      throw new AuthenticationError('Invalid reset token');
+    }
+
+    const [user] = await db.select().from(users).where(eq(users.userId, decoded.userId)).limit(1);
+    if (!user || isDemoEmail(user.email) || passwordFingerprint(user.passwordHash) !== decoded.pv) {
+      throw new AuthenticationError('Invalid reset token');
+    }
+
+    const passwordHash = await bcrypt.hash(data.newPassword, config.encryption.saltRounds);
+    // Conditional on the old hash: if two requests race with the same link, only one wins.
+    const updated = await db
+      .update(users)
+      .set({ passwordHash, loginAttempts: '0', accountLockedUntil: null, updatedAt: new Date() })
+      .where(sql`${users.userId} = ${user.userId} and ${users.passwordHash} = ${user.passwordHash}`)
+      .returning({ userId: users.userId });
+    if (updated.length === 0) {
+      throw new AuthenticationError('Invalid reset token');
+    }
+
+    // Whoever knew the old password must not stay signed in.
+    await revokeAllUserSessions(user.userId, 'password_reset');
   }
 
-  async changePassword(userId: string, data: ChangePassword): Promise<void> {
+  async changePassword(userId: string, data: ChangePassword, currentSessionId?: string): Promise<void> {
     const user = await db
       .select()
       .from(users)
@@ -348,32 +343,13 @@ export class AuthService {
         updatedAt: new Date(),
       })
       .where(eq(users.userId, userId));
+
+    // Sign out every other device; the one that changed the password stays signed in.
+    await revokeAllUserSessions(userId, 'password_changed', currentSessionId);
   }
 
-  private generateAccessToken(userId: string, userType: string): string {
-    const payload = { userId, userType };
-    const options: jwt.SignOptions = {
-      expiresIn: config.jwt.expiresIn as jwt.SignOptions['expiresIn'],
-      issuer: config.jwt.issuer,
-      audience: config.jwt.audience,
-      algorithm: 'HS256',
-    };
-    return jwt.sign(payload, config.jwt.secret, options);
-  }
-
-  private generateRefreshToken(userId: string): string {
-    const payload = { userId };
-    const options: jwt.SignOptions = {
-      expiresIn: config.jwt.refreshExpiresIn as jwt.SignOptions['expiresIn'],
-      issuer: config.jwt.issuer,
-      audience: config.jwt.audience,
-      algorithm: 'HS256',
-    };
-    return jwt.sign(payload, config.jwt.refreshSecret, options);
-  }
-
-  private generateResetToken(userId: string): string {
-    const payload = { userId };
+  private generateResetToken(userId: string, passwordHash: string): string {
+    const payload = { userId, pv: passwordFingerprint(passwordHash), purpose: RESET_TOKEN_PURPOSE };
     const options: jwt.SignOptions = {
       expiresIn: '2h',
       issuer: config.jwt.issuer,

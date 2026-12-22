@@ -212,3 +212,35 @@ export { systemSettings } from './system-settings';
 export type { SystemSettingsRow } from './system-settings';
 export { auditLogs } from './audit-logs';
 export type { AuditLog } from './audit-logs';
+export { userSessions } from './user-sessions';
+export type { UserSession } from './user-sessions';
+export {
+  organizations,
+  organizationStatusEnum,
+  departments,
+  departmentStatusEnum,
+  facilityMemberships,
+  membershipStatusEnum,
+  membershipRoleEnum,
+  ORGANIZATION_TYPES,
+} from './organizations';
+export type { Organization, OrganizationStatus, Department, FacilityMembership, MembershipRole, MembershipStatus } from './organizations';
+export {
+  patientEmergencyContacts,
+  patientConsents,
+  patientMeasurements,
+  patientSymptomCheckins,
+  carePlans,
+  carePlanVersions,
+  CARE_PLAN_STATUSES,
+} from './patient-health';
+export type {
+  PatientEmergencyContact,
+  PatientConsent,
+  PatientMeasurement,
+  PatientSymptomCheckin,
+  CarePlan,
+  CarePlanVersion,
+  CarePlanStatus,
+  ContactVerificationStatus,
+} from './patient-health';

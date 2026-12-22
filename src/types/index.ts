@@ -14,7 +14,8 @@ declare global {
 declare module 'express' {
   interface Request {
     requestId?: string;
-    user?: { userId: string; userType: string };
+    // sessionId is set by authMiddleware; code that builds a requester by hand may leave it out.
+    user?: { userId: string; userType: string; sessionId?: string };
   }
 }
 

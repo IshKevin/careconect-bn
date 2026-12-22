@@ -15,6 +15,7 @@ import {
 } from '../db/schemas/appointments';
 import { NotFoundError, ConflictError, ValidationError, AuthorizationError } from '../utils/errors';
 import { v4 as uuidv4 } from 'uuid';
+import { hasCareRelationship } from './access.service';
 
 export class AppointmentService {
   // Book an appointment for a patient under the authenticated doctor's own profile.
@@ -27,6 +28,12 @@ export class AppointmentService {
 
     if (!doctor) {
       throw new NotFoundError('Doctor profile');
+    }
+
+    // PF14: an appointment is a care relationship and opens the patient's records, so a doctor may
+    // only book follow-ups for patients already in their care. New patients book with the doctor.
+    if (!(await hasCareRelationship(doctor.doctorId, data.patientId))) {
+      throw new AuthorizationError('You can only book appointments for patients already in your care');
     }
 
     const availableSlots = await this.getAvailableTimeSlots(doctor.doctorId, data.scheduledDate);

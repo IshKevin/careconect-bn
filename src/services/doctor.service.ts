@@ -15,6 +15,7 @@ import * as bcrypt from 'bcrypt';
 import { config } from '../config/env';
 import { v4 as uuidv4 } from 'uuid';
 import { doctorStats } from './dashboard.service';
+import { emailMatches, normalizeEmail } from './auth.service';
 
 // Define the AppError interface
 interface AppError extends Error {
@@ -28,7 +29,6 @@ export class DoctorService {
   // Create doctor by admin
   async createDoctor(data: CreateDoctorByAdmin): Promise<DoctorWithUser> {
     const {
-      email,
       phoneNumber,
       password,
       firstName,
@@ -38,17 +38,18 @@ export class DoctorService {
       consultationFee,
       isActive = true,
     } = data;
+    const email = normalizeEmail(data.email);
 
     // Check if user exists
     const existingUser = await db
       .select()
       .from(users)
-      .where(or(eq(users.email, email), eq(users.phoneNumber, phoneNumber)))
+      .where(or(emailMatches(email), eq(users.phoneNumber, phoneNumber)))
       .limit(1);
 
     if (existingUser[0]) {
       throw new ConflictError(
-        `User with ${existingUser[0].email === email ? 'email' : 'phone number'} already exists`
+        `User with ${existingUser[0].email.toLowerCase() === email ? 'email' : 'phone number'} already exists`
       );
     }
 

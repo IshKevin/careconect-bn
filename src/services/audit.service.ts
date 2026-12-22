@@ -20,18 +20,27 @@ const dateOnly = (value: unknown): Date | undefined => {
   return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? undefined : date;
 };
 
-export const recordAuditEvent = async (input: {
+// PF17: every event names the actor (userId, actorRole), the action, the target, the time and the outcome.
+export interface AuditEventInput {
   userId?: string;
   action: string;
   ipAddress?: string;
-}) => {
+  details?: {
+    actorRole?: string;
+    target?: Record<string, string>;
+    requestId?: string;
+    [key: string]: unknown;
+  };
+}
+
+export const recordAuditEvent = async (input: AuditEventInput) => {
   const [record] = await db
     .insert(auditLogs)
     .values({
       userId: input.userId,
       action: input.action,
       ipAddress: input.ipAddress,
-      details: { outcome: 'in_progress' },
+      details: { ...input.details, outcome: 'in_progress' },
     })
     .returning({ logId: auditLogs.logId });
 
@@ -42,11 +51,12 @@ export const recordAuditEvent = async (input: {
 export const finishAuditEvent = async (logId: string, statusCode: number) => {
   await db
     .update(auditLogs)
+    // Merged into what was recorded at the start, so the actor and target are kept.
     .set({
-      details: {
+      details: sql`${auditLogs.details} || ${JSON.stringify({
         outcome: statusCode < 400 ? 'success' : 'failed',
         statusCode,
-      },
+      })}::jsonb`,
     })
     .where(eq(auditLogs.logId, logId));
 };

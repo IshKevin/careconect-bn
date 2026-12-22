@@ -34,6 +34,8 @@ export const appointments = pgTable('appointments', {
   scheduledDate: date('scheduled_date').notNull(),
   scheduledTime: time('scheduled_time').notNull(),
   consultationFee: decimal('consultation_fee', { precision: 10, scale: 2 }).default('0.00').notNull(),
+  // PC04: set when the reminder is sent; cleared when the appointment moves.
+  reminderSentAt: timestamp('reminder_sent_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

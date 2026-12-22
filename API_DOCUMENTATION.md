@@ -62,6 +62,17 @@ Base Path: `/auth`
   "refreshToken": "new-jwt-token-string"
 }
 ```
+Refresh tokens are single-use: store the new `refreshToken` from every response. Sending an
+already-used refresh token again is treated as theft and ends the whole session (`401`).
+
+### 1.4 Sessions
+Every sign-in creates a server-side session. A token stops working (`401`) as soon as its session ends:
+- `POST /auth/logout` ends the current session.
+- Changing the password ends all other sessions; a password reset ends all of them.
+- Suspending, deactivating or deleting an account ends all of its sessions.
+
+After 5 wrong passwords in a row an account is locked for 15 minutes (demo accounts excepted).
+A password-reset link works once, and only until the password changes.
 
 ## 2. Patients
 Base Path: `/patient` (Headers: `Authorization: Bearer <token>`)

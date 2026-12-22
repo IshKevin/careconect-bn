@@ -56,6 +56,14 @@ export const updateUserSchema = z.object({
   accountLockedUntil: z.date().optional(),
 });
 
+// What an admin may change on another user's account. Credentials and verification flags are
+// never set directly: passwords go through the reset flows, and verification through its own links.
+export const adminUpdateUserSchema = z.object({
+  email: z.string().email('Invalid email format').optional(),
+  phoneNumber: z.string().regex(/^\+250\d{9}$/, 'Phone number must be in format +250XXXXXXXXX').optional(),
+  accountStatus: z.enum(['active', 'inactive', 'suspended', 'pending_verification']).optional(),
+}).strict();
+
 // Authentication schemas
 export const userLoginSchema = z.object({
   email: z.string().email('Invalid email format'),
@@ -216,6 +224,7 @@ export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type InsertUser = z.infer<typeof insertUserSchema>;
 export type UpdateUser = z.infer<typeof updateUserSchema>;
+export type AdminUpdateUser = z.infer<typeof adminUpdateUserSchema>;
 export type UserLogin = z.infer<typeof userLoginSchema>;
 export type UserRegistration = z.infer<typeof userRegistrationSchema>;
 export type ChangePassword = z.infer<typeof changePasswordSchema>;

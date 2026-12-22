@@ -7,8 +7,12 @@ import { assertCanReadMedicalRecord } from '../services/access.service';
 import { eq } from 'drizzle-orm';
 import { db } from '../config/database';
 import { users } from '../db/schemas/users';
+import { validateSession } from '../services/session.service';
 
-export const authMiddleware = (req: Request, res: Response, next: NextFunction) => {
+// Checks the access token, then the session it names (PF03): a revoked or expired session, or an
+// account that is no longer active, is refused at once even while the token itself is unexpired.
+// The role is taken from the database, so a role change applies on the next request.
+export const authMiddleware = async (req: Request, res: Response, next: NextFunction) => {
   const authHeader = req.header('Authorization') || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.substring(7).trim() : '';
 
@@ -16,23 +20,34 @@ export const authMiddleware = (req: Request, res: Response, next: NextFunction) 
     return responseHelpers.unauthorized(res, 'Authentication required', req.requestId);
   }
 
+  let decoded: { userId?: string; userType?: string; sid?: string };
   try {
-    const decoded = jwt.verify(token, config.jwt.secret, {
+    decoded = jwt.verify(token, config.jwt.secret, {
       algorithms: ['HS256'],
       issuer: config.jwt.issuer,
       audience: config.jwt.audience,
       clockTolerance: 5, // seconds
-    }) as { userId: string; userType: string; iss?: string; aud?: string };
-
-    if (!decoded.userId || !decoded.userType) {
-      return responseHelpers.unauthorized(res, new AuthenticationError('Invalid token payload').message, req.requestId);
-    }
-
-    req.user = { userId: decoded.userId, userType: decoded.userType };
-    next();
+    }) as typeof decoded;
   } catch (error: any) {
     const message = error?.name === 'TokenExpiredError' ? 'Token expired' : 'Invalid token';
     return responseHelpers.unauthorized(res, new AuthenticationError(message).message, req.requestId);
+  }
+
+  // Tokens issued before server-side sessions existed have no sid; their holders sign in again.
+  if (!decoded.userId || !decoded.userType || !decoded.sid) {
+    return responseHelpers.unauthorized(res, new AuthenticationError('Invalid token payload').message, req.requestId);
+  }
+
+  try {
+    const session = await validateSession(decoded.sid, decoded.userId);
+    if (!session) {
+      return responseHelpers.unauthorized(res, 'Session has ended. Please sign in again.', req.requestId);
+    }
+
+    req.user = { userId: decoded.userId, userType: session.userType, sessionId: decoded.sid };
+    next();
+  } catch (error) {
+    next(error);
   }
 };
 

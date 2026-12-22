@@ -7,7 +7,7 @@ const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 // Requests that must keep working during maintenance: signing in and out, and provider callbacks
 // (a payment confirmed by Pesapal must still be recorded).
-const ALWAYS_ALLOWED = [/\/auth\/(login|refresh|logout|forgot-password|reset-password)$/, /\/payments\/webhook\//, /\/webhooks\//];
+const ALWAYS_ALLOWED = [/\/auth\/(login|refresh-token|logout|forgot-password|reset-password)$/, /\/payments\/webhook\//, /\/webhooks\//];
 
 const isAdminToken = (req: Request): boolean => {
   const header = req.header('Authorization') ?? '';

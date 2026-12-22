@@ -174,6 +174,23 @@ export const createBusinessLogicError = (operation: string, reason: string): Bus
   return new BusinessLogicError(`Cannot ${operation}: ${reason}`);
 };
 
+// Postgres error codes. Drizzle wraps driver errors in DrizzleQueryError, so the code is on `cause`.
+export const PG_UNIQUE_VIOLATION = '23505';
+export const PG_FOREIGN_KEY_VIOLATION = '23503';
+export const PG_INVALID_TEXT_REPRESENTATION = '22P02';
+
+export const pgErrorCode = (error: unknown): string | undefined => {
+  let current: unknown = error;
+  for (let depth = 0; depth < 3 && current && typeof current === 'object'; depth += 1) {
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code)) return code;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return undefined;
+};
+
+export const isUniqueViolation = (error: unknown): boolean => pgErrorCode(error) === PG_UNIQUE_VIOLATION;
+
 // Error type guards
 export const isAppError = (error: unknown): error is AppError => {
   return error instanceof BaseError;

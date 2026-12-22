@@ -9,8 +9,8 @@ const userController = new UserController();
 
 // Current user profile endpoints
 router.get('/profile', requireAuth, userController.getMe.bind(userController));
-router.put('/profile', requireAuth, userController.updateMe.bind(userController));
-router.delete('/profile', requireAuth, userController.deleteMe.bind(userController));
+router.put('/profile', requireAuth, auditActivity, userController.updateMe.bind(userController));
+router.delete('/profile', requireAuth, auditActivity, userController.deleteMe.bind(userController));
 
 // Profile completeness check
 router.get('/profile/completeness', requireAuth, userController.getProfileCompleteness.bind(userController));
@@ -42,7 +42,7 @@ router.delete('/:userId', requireAuth, requireSuperAdmin, auditActivity, userCon
 
 // Legacy endpoints for backward compatibility
 router.get('/me', requireAuth, userController.getMe.bind(userController));
-router.patch('/me', requireAuth, userController.updateMe.bind(userController));
-router.delete('/me', requireAuth, userController.deleteMe.bind(userController));
+router.patch('/me', requireAuth, auditActivity, userController.updateMe.bind(userController));
+router.delete('/me', requireAuth, auditActivity, userController.deleteMe.bind(userController));
 
 export default router;

@@ -3,6 +3,9 @@ import { getSettings, updateSettings } from '../services/settings.service';
 import { Request, Response, NextFunction } from 'express';
 import * as AdminService from '../services/admin.service';
 
+// The signed-in admin; the router's requireAuth guarantees it is set.
+const actorOf = (req: Request) => ({ userId: req.user!.userId, userType: req.user!.userType });
+
 export const listUsers = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const users = await AdminService.listUsers(req.query);
@@ -23,7 +26,7 @@ export const getUser = async (req: Request, res: Response, next: NextFunction) =
 
 export const updateUser = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const updated = await AdminService.updateUser(req.params.user_id, req.body);
+        const updated = await AdminService.updateUser(actorOf(req), req.params.user_id, req.body);
         res.json(updated);
     } catch (err) {
         next(err);
@@ -32,7 +35,7 @@ export const updateUser = async (req: Request, res: Response, next: NextFunction
 
 export const updateUserStatus = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const updated = await AdminService.updateUserStatus(req.params.user_id, req.body.status);
+        const updated = await AdminService.updateUserStatus(actorOf(req), req.params.user_id, req.body?.status);
         res.json(updated);
     } catch (err) {
         next(err);
@@ -41,7 +44,7 @@ export const updateUserStatus = async (req: Request, res: Response, next: NextFu
 
 export const deleteUser = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        await AdminService.deleteUser(req.params.user_id);
+        await AdminService.deleteUser(actorOf(req), req.params.user_id);
         res.json({ message: 'User deleted' });
     } catch (err) {
         next(err);

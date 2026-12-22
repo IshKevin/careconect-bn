@@ -7,7 +7,7 @@ import { doctors, specialties } from '../db/schemas/doctors';
 import { patients } from '../db/schemas/patients';
 import {
   UserFilters,
-  UpdateUser,
+  AdminUpdateUser,
   UpdateUserStatus,
   UpdateUserRole,
   UserWithProfile,
@@ -18,6 +18,16 @@ import { NotFoundError, ConflictError, ValidationError, AuthorizationError } fro
 import * as bcrypt from 'bcrypt';
 import { config } from '../config/env';
 import { v4 as uuidv4 } from 'uuid';
+import { revokeAllUserSessions } from './session.service';
+import { emailMatches, normalizeEmail } from './auth.service';
+
+/** The signed-in admin performing a user-management action. */
+export interface Actor {
+  userId: string;
+  userType: string;
+}
+
+const ELEVATED_ROLES = ['admin', 'super_admin'];
 
 // Define the AppError interface
 interface AppError extends Error {
@@ -28,6 +38,27 @@ interface AppError extends Error {
 }
 
 export class UserService {
+  // PF11: an admin cannot act on an account at or above their own level, and nobody can suspend,
+  // delete or reset their own account through admin tools (that would bypass the normal flows).
+  private async assertCanManage(actor: Actor, targetUserId: string, options: { allowSelf?: boolean } = {}) {
+    const [target] = await db
+      .select({ userId: users.userId, userType: users.userType, email: users.email })
+      .from(users)
+      .where(eq(users.userId, targetUserId))
+      .limit(1);
+
+    if (!target) {
+      throw new NotFoundError('User');
+    }
+    if (!options.allowSelf && target.userId === actor.userId) {
+      throw new AuthorizationError('You cannot perform this action on your own account');
+    }
+    if (ELEVATED_ROLES.includes(target.userType) && actor.userType !== 'super_admin') {
+      throw new AuthorizationError('Only super admins can manage admin or super admin accounts');
+    }
+    return target;
+  }
+
   // Get current user profile
   async getMe(userId: string): Promise<UserWithProfile> {
     const user = await db
@@ -73,14 +104,15 @@ export class UserService {
 
   // Update current user profile
   async updateMe(userId: string, data: UpdateUserProfile): Promise<UserWithProfile> {
-    const { email, phoneNumber, firstName, lastName, dateOfBirth, gender, address } = data;
+    const { phoneNumber, firstName, lastName, dateOfBirth, gender, address } = data;
+    const email = data.email ? normalizeEmail(data.email) : undefined;
 
     // Check if email is being updated and if it's already taken
     if (email) {
       const existingUser = await db
         .select()
         .from(users)
-        .where(and(eq(users.email, email), sql`${users.userId} != ${userId}`))
+        .where(and(emailMatches(email), sql`${users.userId} != ${userId}`))
         .limit(1);
 
       if (existingUser[0]) {
@@ -101,13 +133,20 @@ export class UserService {
       }
     }
 
-    // Update user basic info
+    // Update user basic info. A new address or number has not been verified yet.
     if (email || phoneNumber) {
+      const [current] = await db
+        .select({ email: users.email, phoneNumber: users.phoneNumber })
+        .from(users)
+        .where(eq(users.userId, userId))
+        .limit(1);
+      if (!current) {
+        throw new NotFoundError('User');
+      }
       await db
         .update(users)
         .set({
-          ...(email && { email }),
-          ...(phoneNumber && { phoneNumber }),
+          ...contactChanges(current, { email, phoneNumber }),
           updatedAt: new Date(),
         })
         .where(eq(users.userId, userId));
@@ -175,6 +214,8 @@ export class UserService {
         updatedAt: new Date(),
       })
       .where(eq(users.userId, userId));
+
+    await revokeAllUserSessions(userId, 'account_status_changed');
   }
 
   // Get specific user profile (admin only)
@@ -182,15 +223,17 @@ export class UserService {
     return this.getMe(userId);
   }
 
-  // Update user profile (admin only)
-  async updateUserProfile(userId: string, data: UpdateUser): Promise<UserWithProfile> {
-    const user = await db
-      .select()
+  // Update user account details (admin only)
+  async updateUserProfile(actor: Actor, userId: string, input: AdminUpdateUser): Promise<UserWithProfile> {
+    await this.assertCanManage(actor, userId, { allowSelf: !input.accountStatus });
+    const data = { ...input, email: input.email ? normalizeEmail(input.email) : undefined };
+
+    const [current] = await db
+      .select({ email: users.email, phoneNumber: users.phoneNumber })
       .from(users)
       .where(eq(users.userId, userId))
       .limit(1);
-
-    if (!user[0]) {
+    if (!current) {
       throw new NotFoundError('User');
     }
 
@@ -199,7 +242,7 @@ export class UserService {
       const existingUser = await db
         .select()
         .from(users)
-        .where(and(eq(users.email, data.email), sql`${users.userId} != ${userId}`))
+        .where(and(emailMatches(data.email), sql`${users.userId} != ${userId}`))
         .limit(1);
 
       if (existingUser[0]) {
@@ -223,10 +266,15 @@ export class UserService {
     await db
       .update(users)
       .set({
-        ...data,
+        ...contactChanges(current, data),
+        ...(data.accountStatus && { accountStatus: data.accountStatus }),
         updatedAt: new Date(),
       })
       .where(eq(users.userId, userId));
+
+    if (data.accountStatus && data.accountStatus !== 'active') {
+      await revokeAllUserSessions(userId, 'account_status_changed');
+    }
 
     return this.getMe(userId);
   }
@@ -471,7 +519,6 @@ export class UserService {
   // Create user by admin
   async createUser(data: CreateUserByAdmin): Promise<UserWithProfile> {
     const {
-      email,
       phoneNumber,
       password,
       userType,
@@ -479,12 +526,13 @@ export class UserService {
       lastName,
       accountStatus = 'active',
     } = data;
+    const email = normalizeEmail(data.email);
 
     // Check if user exists
     const existingUser = await db
       .select()
       .from(users)
-      .where(or(eq(users.email, email), eq(users.phoneNumber, phoneNumber)))
+      .where(or(emailMatches(email), eq(users.phoneNumber, phoneNumber)))
       .limit(1);
 
     if (existingUser[0]) {
@@ -498,41 +546,34 @@ export class UserService {
 
     // Create user
     const userId = uuidv4();
-    await db.insert(users).values({
-      userId,
-      email,
-      phoneNumber,
-      passwordHash,
-      userType,
-      accountStatus,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
+    await db.transaction(async (tx) => {
+      await tx.insert(users).values({
+        userId,
+        email,
+        phoneNumber,
+        passwordHash,
+        userType,
+        accountStatus,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
 
-    // Create user profile
-    await db.insert(userProfiles).values({
-      profileId: uuidv4(),
-      userId,
-      firstName,
-      lastName,
-      createdAt: new Date(),
-      updatedAt: new Date(),
+      await tx.insert(userProfiles).values({
+        profileId: uuidv4(),
+        userId,
+        firstName,
+        lastName,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
     });
 
     return this.getMe(userId);
   }
 
   // Update user status (admin only)
-  async updateUserStatus(userId: string, data: UpdateUserStatus): Promise<UserWithProfile> {
-    const user = await db
-      .select()
-      .from(users)
-      .where(eq(users.userId, userId))
-      .limit(1);
-
-    if (!user[0]) {
-      throw new NotFoundError('User');
-    }
+  async updateUserStatus(actor: Actor, userId: string, data: UpdateUserStatus): Promise<UserWithProfile> {
+    await this.assertCanManage(actor, userId);
 
     await db
       .update(users)
@@ -542,20 +583,17 @@ export class UserService {
       })
       .where(eq(users.userId, userId));
 
+    // PF10: losing active status ends access at once, not when the token expires.
+    if (data.accountStatus !== 'active') {
+      await revokeAllUserSessions(userId, 'account_status_changed');
+    }
+
     return this.getMe(userId);
   }
 
   // Unlock user account (admin only)
-  async unlockUser(userId: string): Promise<UserWithProfile> {
-    const user = await db
-      .select()
-      .from(users)
-      .where(eq(users.userId, userId))
-      .limit(1);
-
-    if (!user[0]) {
-      throw new NotFoundError('User');
-    }
+  async unlockUser(actor: Actor, userId: string): Promise<UserWithProfile> {
+    await this.assertCanManage(actor, userId);
 
     await db
       .update(users)
@@ -608,16 +646,8 @@ export class UserService {
   }
 
   // Reset user password (admin only)
-  async resetUserPassword(userId: string, newPassword: string): Promise<void> {
-    const user = await db
-      .select()
-      .from(users)
-      .where(eq(users.userId, userId))
-      .limit(1);
-
-    if (!user[0]) {
-      throw new NotFoundError('User');
-    }
+  async resetUserPassword(actor: Actor, userId: string, newPassword: string): Promise<void> {
+    await this.assertCanManage(actor, userId);
 
     const passwordHash = await bcrypt.hash(newPassword, config.encryption.saltRounds);
 
@@ -625,24 +655,20 @@ export class UserService {
       .update(users)
       .set({
         passwordHash,
+        loginAttempts: '0',
+        accountLockedUntil: null,
         updatedAt: new Date(),
       })
       .where(eq(users.userId, userId));
+
+    await revokeAllUserSessions(userId, 'admin_password_reset');
   }
 
   // Delete user permanently (admin only)
-  async deleteUser(userId: string): Promise<void> {
-    const user = await db
-      .select()
-      .from(users)
-      .where(eq(users.userId, userId))
-      .limit(1);
+  async deleteUser(actor: Actor, userId: string): Promise<void> {
+    await this.assertCanManage(actor, userId);
 
-    if (!user[0]) {
-      throw new NotFoundError('User');
-    }
-
-    // Delete user (cascading will handle profile)
+    // Delete user (cascading will handle profile and sessions)
     await db.delete(users).where(eq(users.userId, userId));
   }
 
@@ -673,7 +699,7 @@ export class UserService {
     }
 
     const conditions = [];
-    if (email) conditions.push(eq(users.email, email));
+    if (email) conditions.push(emailMatches(email));
     if (phoneNumber) conditions.push(eq(users.phoneNumber, phoneNumber));
 
     const existingUser = await db
@@ -703,3 +729,15 @@ export class UserService {
     };
   }
 }
+
+// The contact fields to write. A changed email or phone loses its verified mark, so a verified
+// account cannot swap in an address its owner never proved they control.
+const contactChanges = (
+  current: { email: string; phoneNumber: string | null },
+  next: { email?: string; phoneNumber?: string },
+) => ({
+  ...(next.email && { email: next.email }),
+  ...(next.email && next.email !== current.email.toLowerCase() && { emailVerified: null }),
+  ...(next.phoneNumber && { phoneNumber: next.phoneNumber }),
+  ...(next.phoneNumber && next.phoneNumber !== current.phoneNumber && { phoneVerified: null }),
+});

@@ -31,7 +31,9 @@ services:
     build:
       context: .
       target: runtime
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       DATABASE_URL: postgres://careconnect:${POSTGRES_PASSWORD:-careconnect-dev}@db:5432/careconnect
@@ -56,7 +58,9 @@ services:
     build:
       context: .
       target: runtime
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       PORT: "3000"
@@ -81,7 +85,7 @@ services:
   coturn:
     image: coturn/coturn:4.6.2
     environment:
-      VIDEO_TURN_SECRET: ${VIDEO_TURN_SECRET:?Set VIDEO_TURN_SECRET in .env (32+ random characters)}
+      VIDEO_TURN_SECRET: ${VIDEO_TURN_SECRET:-local-development-only-secret-change-me}
       VIDEO_PUBLIC_IP: ${VIDEO_PUBLIC_IP:-}
       VIDEO_RELAY_MIN_PORT: ${VIDEO_RELAY_MIN_PORT:-49152}
       VIDEO_RELAY_MAX_PORT: ${VIDEO_RELAY_MAX_PORT:-65535}

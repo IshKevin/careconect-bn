@@ -1,6 +1,11 @@
 import { pgTable, uuid, varchar, text, timestamp, boolean, decimal, pgEnum } from 'drizzle-orm/pg-core';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { users } from './users';
+
+export const RECORD_SOURCES = ['patient', 'clinician', 'import'] as const;
+export type RecordSource = (typeof RECORD_SOURCES)[number];
+export type VerificationStatus = 'unverified' | 'verified';
 
 // Enums
 export const bloodTypeEnum = pgEnum('blood_type', ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']);
@@ -44,6 +49,11 @@ export const patientMedicalHistory = pgTable('patient_medical_history', {
   resolvedDate: timestamp('resolved_date', { mode: 'date' }),
   notes: text('notes'),
   documentedBy: uuid('documented_by').references(() => users.userId),
+  // PA02: who recorded the item and whether a clinician has checked it.
+  source: varchar('source', { length: 20 }).$type<RecordSource>().notNull().default('patient'),
+  verificationStatus: varchar('verification_status', { length: 20 }).$type<VerificationStatus>().notNull().default('unverified'),
+  verifiedBy: uuid('verified_by').references((): AnyPgColumn => users.userId, { onDelete: 'set null' }),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
@@ -60,7 +70,13 @@ export const patientAllergies = pgTable('patient_allergies', {
   lastOccurrence: timestamp('last_occurrence', { mode: 'date' }),
   treatmentNotes: text('treatment_notes'),
   verifiedByDoctor: boolean('verified_by_doctor').notNull().default(false),
+  // PA02: who recorded the item and whether a clinician has checked it.
+  source: varchar('source', { length: 20 }).$type<RecordSource>().notNull().default('patient'),
+  verificationStatus: varchar('verification_status', { length: 20 }).$type<VerificationStatus>().notNull().default('unverified'),
+  verifiedBy: uuid('verified_by').references((): AnyPgColumn => users.userId, { onDelete: 'set null' }),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
   createdAt: timestamp('created_at').notNull().defaultNow(),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
 
 // Patient medications table
@@ -79,7 +95,13 @@ export const patientMedications = pgTable('patient_medications', {
   adherenceScore: decimal('adherence_score', { precision: 5, scale: 2 }),
   sideEffects: text('side_effects'), // JSON array
   isActive: boolean('is_active').notNull().default(true),
+  // PA02: who recorded the item and whether a clinician has checked it.
+  source: varchar('source', { length: 20 }).$type<RecordSource>().notNull().default('patient'),
+  verificationStatus: varchar('verification_status', { length: 20 }).$type<VerificationStatus>().notNull().default('unverified'),
+  verifiedBy: uuid('verified_by').references((): AnyPgColumn => users.userId, { onDelete: 'set null' }),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
   createdAt: timestamp('created_at').notNull().defaultNow(),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
 
 // Patient preferences table
@@ -93,6 +115,10 @@ export const patientPreferences = pgTable('patient_preferences', {
   researchParticipationConsent: boolean('research_participation_consent').notNull().default(false),
   familyAccessPermissions: text('family_access_permissions'), // JSON
   privacySettings: text('privacy_settings'), // JSON
+  // PB09
+  language: varchar('language', { length: 10 }).notNull().default('en'),
+  textSize: varchar('text_size', { length: 10 }).notNull().default('normal'),
+  appointmentReminders: boolean('appointment_reminders').notNull().default(true),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
 

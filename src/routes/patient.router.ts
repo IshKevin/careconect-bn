@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { PatientController } from '../controllers/patient.controller';
 import { requireAuth, requirePatient, requireDoctor, requireAdmin, requireSelfParam, requireMedicalAccess } from '../middleware/authMiddleware';
+import { auditRead } from '../middleware/auditMiddleware';
 
 const router = Router();
 const patientController = new PatientController();
@@ -44,18 +45,18 @@ router.post('/public/:userId/medications', requireAuth, requireSelfParam(), pati
 router.put('/public/:userId/preferences', requireAuth, requireSelfParam(), patientController.updatePreferencesPublic.bind(patientController));
 
 // -------- Doctor/Admin access by userId --------
-router.get('/admin/:userId/profile', requireAuth, requireAdmin, patientController.getProfileByUserId.bind(patientController));
-router.get('/admin/:userId/medical-summary', requireAuth, requireAdmin, patientController.getMedicalSummaryByUserId.bind(patientController));
-router.get('/admin/:userId/medical-history', requireAuth, requireAdmin, patientController.getMedicalHistoryByUserId.bind(patientController));
-router.get('/admin/:userId/allergies', requireAuth, requireAdmin, patientController.getAllergiesByUserId.bind(patientController));
-router.get('/admin/:userId/medications', requireAuth, requireAdmin, patientController.getMedicationsByUserId.bind(patientController));
-router.get('/admin/:userId/preferences', requireAuth, requireAdmin, patientController.getPreferencesByUserId.bind(patientController));
+router.get('/admin/:userId/profile', requireAuth, requireAdmin, auditRead, patientController.getProfileByUserId.bind(patientController));
+router.get('/admin/:userId/medical-summary', requireAuth, requireAdmin, auditRead, patientController.getMedicalSummaryByUserId.bind(patientController));
+router.get('/admin/:userId/medical-history', requireAuth, requireAdmin, auditRead, patientController.getMedicalHistoryByUserId.bind(patientController));
+router.get('/admin/:userId/allergies', requireAuth, requireAdmin, auditRead, patientController.getAllergiesByUserId.bind(patientController));
+router.get('/admin/:userId/medications', requireAuth, requireAdmin, auditRead, patientController.getMedicationsByUserId.bind(patientController));
+router.get('/admin/:userId/preferences', requireAuth, requireAdmin, auditRead, patientController.getPreferencesByUserId.bind(patientController));
 
-router.get('/doctor/:userId/profile', requireAuth, requireDoctor, requireMedicalAccess(), patientController.getProfileByUserId.bind(patientController));
-router.get('/doctor/:userId/medical-summary', requireAuth, requireDoctor, requireMedicalAccess(), patientController.getMedicalSummaryByUserId.bind(patientController));
-router.get('/doctor/:userId/medical-history', requireAuth, requireDoctor, requireMedicalAccess(), patientController.getMedicalHistoryByUserId.bind(patientController));
-router.get('/doctor/:userId/allergies', requireAuth, requireDoctor, requireMedicalAccess(), patientController.getAllergiesByUserId.bind(patientController));
-router.get('/doctor/:userId/medications', requireAuth, requireDoctor, requireMedicalAccess(), patientController.getMedicationsByUserId.bind(patientController));
-router.get('/doctor/:userId/preferences', requireAuth, requireDoctor, requireMedicalAccess(), patientController.getPreferencesByUserId.bind(patientController));
+router.get('/doctor/:userId/profile', requireAuth, requireDoctor, auditRead, requireMedicalAccess(), patientController.getProfileByUserId.bind(patientController));
+router.get('/doctor/:userId/medical-summary', requireAuth, requireDoctor, auditRead, requireMedicalAccess(), patientController.getMedicalSummaryByUserId.bind(patientController));
+router.get('/doctor/:userId/medical-history', requireAuth, requireDoctor, auditRead, requireMedicalAccess(), patientController.getMedicalHistoryByUserId.bind(patientController));
+router.get('/doctor/:userId/allergies', requireAuth, requireDoctor, auditRead, requireMedicalAccess(), patientController.getAllergiesByUserId.bind(patientController));
+router.get('/doctor/:userId/medications', requireAuth, requireDoctor, auditRead, requireMedicalAccess(), patientController.getMedicationsByUserId.bind(patientController));
+router.get('/doctor/:userId/preferences', requireAuth, requireDoctor, auditRead, requireMedicalAccess(), patientController.getPreferencesByUserId.bind(patientController));
 
 export default router;

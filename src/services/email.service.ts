@@ -17,7 +17,11 @@ export type EmailTemplateName =
   | 'email-verify'
   | 'appointment-confirmed'
   | 'invoice-issued'
-  | 'payment-receipt';
+  | 'payment-receipt'
+  | 'emergency-contact-verify'
+  | 'appointment-rescheduled'
+  | 'appointment-cancelled'
+  | 'appointment-reminder';
 
 export interface RenderedEmail {
   subject: string;
@@ -43,6 +47,49 @@ const layout = (title: string, bodyHtml: string): string => `<!doctype html>
 </html>`;
 
 export const templates: Record<EmailTemplateName, (data: Record<string, string>) => RenderedEmail> = {
+  // Sent to the contact, not the patient: it names the patient and nothing about their health.
+  'emergency-contact-verify': ({ patientName, link }) => ({
+    subject: `${patientName} added you as an emergency contact on IsanoMed`,
+    html: layout(
+      'Confirm you are an emergency contact',
+      `<p>${escapeHtml(patientName)} added you as an emergency contact on IsanoMed. You would only be contacted if they need help.</p>
+       <p><a href="${escapeHtml(link)}">Confirm or decline</a> (the link expires in 7 days).</p>
+       <p>If you do not know this person, choose decline.</p>`,
+    ),
+    text: `${patientName} added you as an emergency contact on IsanoMed. You would only be contacted if they need help. Confirm or decline (valid 7 days): ${link}`,
+  }),
+
+  // Appointment emails say who and when, never why.
+  'appointment-rescheduled': ({ doctorName, date, time }) => ({
+    subject: 'Your IsanoMed appointment has moved',
+    html: layout(
+      'Appointment moved',
+      `<p>Your appointment with ${escapeHtml(doctorName)} is now on ${escapeHtml(date)} at ${escapeHtml(time)}.</p>
+       <p>Log in to IsanoMed to see the details.</p>`,
+    ),
+    text: `Your appointment with ${doctorName} is now on ${date} at ${time}. Log in to IsanoMed to see the details.`,
+  }),
+
+  'appointment-cancelled': ({ doctorName, date, time }) => ({
+    subject: 'Your IsanoMed appointment was cancelled',
+    html: layout(
+      'Appointment cancelled',
+      `<p>Your appointment with ${escapeHtml(doctorName)} on ${escapeHtml(date)} at ${escapeHtml(time)} was cancelled.</p>
+       <p>Log in to IsanoMed to book another time.</p>`,
+    ),
+    text: `Your appointment with ${doctorName} on ${date} at ${time} was cancelled. Log in to IsanoMed to book another time.`,
+  }),
+
+  'appointment-reminder': ({ date, time }) => ({
+    subject: 'Reminder: you have an IsanoMed appointment',
+    html: layout(
+      'Appointment reminder',
+      `<p>You have an appointment on ${escapeHtml(date)} at ${escapeHtml(time)}.</p>
+       <p>Log in to IsanoMed to see the details or to change it.</p>`,
+    ),
+    text: `You have an appointment on ${date} at ${time}. Log in to IsanoMed to see the details or to change it.`,
+  }),
+
   'password-reset': ({ link }) => ({
     subject: 'Reset your IsanoMed password',
     html: layout(

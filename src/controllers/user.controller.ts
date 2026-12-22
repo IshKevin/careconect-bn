@@ -1,19 +1,25 @@
 
 import { Request, Response, NextFunction } from 'express';
-import { UserService } from '../services/user.service';
+import { Actor, UserService } from '../services/user.service';
 import { computeRoles } from '../services/access.service';
 import {
   UserFilters,
   UpdateUserProfile,
-  UpdateUser,
+  AdminUpdateUser,
   UpdateUserStatus,
   CreateUserByAdmin,
   UserType,
   AccountStatus,
   updateUserRoleSchema,
-  updateUserSchema,
+  adminUpdateUserSchema,
 } from '../db/schemas/users';
-import { AuthorizationError } from '../utils/errors';
+import { AuthenticationError, AuthorizationError } from '../utils/errors';
+
+// The signed-in admin; the route's requireAuth guarantees it is set.
+const actorOf = (req: Request): Actor => {
+  if (!req.user) throw new AuthenticationError('Authentication required');
+  return { userId: req.user.userId, userType: req.user.userType };
+};
 
 // Define the AppError interface
 interface AppError extends Error {
@@ -322,14 +328,14 @@ export class UserController {
   updateUserProfile = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { userId } = req.params;
-      const parsed = updateUserSchema.strict().safeParse(req.body);
+      const parsed = adminUpdateUserSchema.safeParse(req.body);
       if (!parsed.success) {
         throw new ValidationError(
           'Invalid user profile update',
           parsed.error.issues.map((issue) => ({ field: issue.path.join('.'), message: issue.message }))
         );
       }
-      const updateData: UpdateUser = parsed.data;
+      const updateData: AdminUpdateUser = parsed.data;
 
       if (!userId) {
         throw new ValidationError('User ID parameter is required');
@@ -353,7 +359,7 @@ export class UserController {
         throw new ValidationError('Invalid account status');
       }
 
-      const user = await this.userService.updateUserProfile(userId, updateData);
+      const user = await this.userService.updateUserProfile(actorOf(req), userId, updateData);
 
       res.status(200).json({
         success: true,
@@ -559,7 +565,7 @@ export class UserController {
         throw new ValidationError('Valid account status is required');
       }
 
-      const user = await this.userService.updateUserStatus(userId, statusData);
+      const user = await this.userService.updateUserStatus(actorOf(req), userId, statusData);
 
       res.status(200).json({
         success: true,
@@ -585,7 +591,7 @@ export class UserController {
         throw new ValidationError('Invalid user ID format');
       }
 
-      const user = await this.userService.unlockUser(userId);
+      const user = await this.userService.unlockUser(actorOf(req), userId);
 
       res.status(200).json({
         success: true,
@@ -616,7 +622,7 @@ export class UserController {
         throw new ValidationError('New password must be at least 8 characters long');
       }
 
-      await this.userService.resetUserPassword(userId, newPassword);
+      await this.userService.resetUserPassword(actorOf(req), userId, newPassword);
 
       res.status(200).json({
         success: true,
@@ -641,7 +647,7 @@ export class UserController {
         throw new ValidationError('Invalid user ID format');
       }
 
-      await this.userService.deleteUser(userId);
+      await this.userService.deleteUser(actorOf(req), userId);
 
       res.status(200).json({
         success: true,

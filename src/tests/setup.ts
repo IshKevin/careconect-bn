@@ -1,10 +1,23 @@
 import { config } from 'dotenv';
 
-// Load test environment variables
+// Load test environment variables (optional file; values there win over the defaults below)
 config({ path: '.env.test' });
 
 // Set test environment
 process.env['NODE_ENV'] = 'test';
+
+// Unit tests never reach a database or provider, but config validation (src/config/env.ts)
+// requires these. Test-only placeholders, so `npm test` works on a fresh checkout and in CI.
+const testDefaults: Record<string, string> = {
+  DATABASE_URL: 'postgres://test:test@localhost:5432/careconnect_test',
+  JWT_SECRET: 'test-only-jwt-secret-0123456789abcdef',
+  JWT_REFRESH_SECRET: 'test-only-refresh-secret-0123456789abcdef',
+  JWT_RESET_SECRET: 'test-only-reset-secret-0123456789abcdef',
+  ENCRYPTION_KEY: 'test-only-encryption-key-32chars',
+};
+for (const [key, value] of Object.entries(testDefaults)) {
+  process.env[key] ??= value;
+}
 
 // Mock console methods in test environment
 if (process.env['NODE_ENV'] === 'test') {

@@ -64,6 +64,27 @@
       "when": 1797432202961,
       "tag": "0008_standalone_invoices_and_demo_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797518602961,
+      "tag": "0009_user_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797605002961,
+      "tag": "0010_organizations_departments_memberships",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797691402961,
+      "tag": "0011_patient_application",
+      "breakpoints": true
     }
   ]
 }

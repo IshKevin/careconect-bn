@@ -1,9 +1,9 @@
 import { randomUUID } from 'crypto';
 import * as bcrypt from 'bcrypt';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, ne } from 'drizzle-orm';
 import { db } from '../config/database';
 import { config } from '../config/env';
-import { appointments, consultations, doctorAvailability, doctors, facilities, invoices, patients, sponsorLinks, userProfiles, users } from '../db/schemas';
+import { appointments, consultations, doctorAvailability, doctors, facilities, facilityMemberships, invoices, organizations, patients, sponsorLinks, userProfiles, users } from '../db/schemas';
 import { DEMO_ACCOUNTS, DEMO_PASSWORD } from './demo-accounts';
 
 // Demo accounts for showing the app: an admin, two doctors, a patient and a sponsor, with sample data
@@ -45,14 +45,39 @@ const ensureUser = async (
 
 const DEMO_FACILITY_REG = 'DEMO-FAC-0001';
 
+const DEMO_ORGANIZATION_REG = 'DEMO-ORG-0001';
+
+// Every facility belongs to an organization (PF08), so the demo clinic gets an active one.
+const ensureOrganization = async (): Promise<string> => {
+  const [existing] = await db.select({ organizationId: organizations.organizationId }).from(organizations).where(eq(organizations.registrationNumber, DEMO_ORGANIZATION_REG)).limit(1);
+  if (existing) return existing.organizationId;
+  const [organization] = await db
+    .insert(organizations)
+    .values({ name: 'IsanoMed Demo Health Group', registrationNumber: DEMO_ORGANIZATION_REG, organizationType: 'private', district: 'Gasabo', status: 'active' })
+    .returning();
+  return organization.organizationId;
+};
+
 const ensureFacility = async (): Promise<string> => {
   const [existing] = await db.select({ facilityId: facilities.facilityId }).from(facilities).where(eq(facilities.registrationNumber, DEMO_FACILITY_REG)).limit(1);
   if (existing) return existing.facilityId;
+  const organizationId = await ensureOrganization();
   const [facility] = await db
     .insert(facilities)
-    .values({ name: 'IsanoMed Demo Clinic', facilityType: 'clinic', registrationNumber: DEMO_FACILITY_REG, district: 'Gasabo', verificationStatus: 'verified' })
+    .values({ organizationId, name: 'IsanoMed Demo Clinic', facilityType: 'clinic', registrationNumber: DEMO_FACILITY_REG, district: 'Gasabo', verificationStatus: 'verified' })
     .returning();
   return facility.facilityId;
+};
+
+// Demo doctors work at the demo clinic as active members (PF10).
+const ensureDoctorMembership = async (userId: string, facilityId: string): Promise<void> => {
+  const [existing] = await db
+    .select({ id: facilityMemberships.membershipId })
+    .from(facilityMemberships)
+    .where(and(eq(facilityMemberships.facilityId, facilityId), eq(facilityMemberships.userId, userId), ne(facilityMemberships.status, 'removed')))
+    .limit(1);
+  if (existing) return;
+  await db.insert(facilityMemberships).values({ facilityId, userId, role: 'doctor', status: 'active', approvedAt: new Date(), statusChangedAt: new Date() });
 };
 
 const ensureDoctor = async (userId: string, license: string, specialty: string, fee: string, facilityId: string): Promise<string> => {
@@ -86,6 +111,8 @@ const create = async (): Promise<void> => {
   const facilityId = await ensureFacility();
   const doctorId = await ensureDoctor(doctorUserId, 'DEMO-MD-0001', 'General Practice', '5000.00', facilityId);
   await ensureDoctor(doctorTwoUserId, 'DEMO-MD-0002', 'Pediatrics', '7000.00', facilityId);
+  await ensureDoctorMembership(doctorUserId, facilityId);
+  await ensureDoctorMembership(doctorTwoUserId, facilityId);
 
   const [patientRecord] = await db.select({ patientId: patients.patientId }).from(patients).where(eq(patients.userId, patientUserId)).limit(1);
   if (!patientRecord) {

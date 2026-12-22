@@ -19,6 +19,7 @@ import webhooksRouter from './webhooks.router';
 import sponsorRouter from './sponsor.router';
 import providerRouter from './provider.router';
 import refundRouter from './refund.router';
+import facilityRouter from './facility.router';
 
 const router = Router();
 
@@ -40,5 +41,6 @@ router.use(`/api/${config.apiVersion}/webhooks`, webhooksRouter);
 router.use(`/api/${config.apiVersion}/sponsor`, sponsorRouter);
 router.use(`/api/${config.apiVersion}/provider`, providerRouter);
 router.use(`/api/${config.apiVersion}/refunds`, refundRouter);
+router.use(`/api/${config.apiVersion}/facilities`, facilityRouter);
 
 export { router as apiRouter };

@@ -4,9 +4,9 @@ import { appointments } from '../db/schemas/appointments';
 import { invoices } from '../db/schemas/invoices';
 import { sql, eq } from 'drizzle-orm';
 import { v4 as uuidv4 } from 'uuid';
-import { UserService } from './user.service';
+import { Actor, UserService } from './user.service';
 import { listAuditEvents } from './audit.service';
-import { updateUserSchema } from '../db/schemas/users';
+import { adminUpdateUserSchema } from '../db/schemas/users';
 import { ValidationError } from '../utils/errors';
 
 const userService = new UserService();
@@ -28,27 +28,27 @@ export const getUser = async (userId: string) => {
     return userService.getUserProfile(userId);
 };
 
-export const updateUser = async (userId: string, data: unknown) => {
-    const parsed = updateUserSchema.strict().safeParse(data);
+export const updateUser = async (actor: Actor, userId: string, data: unknown) => {
+    const parsed = adminUpdateUserSchema.safeParse(data);
     if (!parsed.success) {
         throw new ValidationError(
             'Invalid user update',
             parsed.error.issues.map((issue) => ({ field: issue.path.join('.'), message: issue.message }))
         );
     }
-    return userService.updateUserProfile(userId, parsed.data);
+    return userService.updateUserProfile(actor, userId, parsed.data);
 };
 
-export const updateUserStatus = async (userId: string, status: string) => {
-    const allowed = ['active', 'inactive', 'suspended', 'pending_verification'];
-    if (!allowed.includes(status)) {
-        throw new Error('Invalid status');
+export const updateUserStatus = async (actor: Actor, userId: string, status: unknown) => {
+    const allowed = ['active', 'inactive', 'suspended', 'pending_verification'] as const;
+    if (typeof status !== 'string' || !(allowed as readonly string[]).includes(status)) {
+        throw new ValidationError(`Invalid status: use one of ${allowed.join(', ')}`);
     }
-    return userService.updateUserStatus(userId, { accountStatus: status as any });
+    return userService.updateUserStatus(actor, userId, { accountStatus: status as (typeof allowed)[number] });
 };
 
-export const deleteUser = async (userId: string) => {
-    await userService.deleteUser(userId);
+export const deleteUser = async (actor: Actor, userId: string) => {
+    await userService.deleteUser(actor, userId);
 };
 
 export const getSystemMetrics = async () => {
