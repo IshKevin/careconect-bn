@@ -1,0 +1,188 @@
+import { randomUUID } from 'crypto';
+import { z } from 'zod';
+import { db } from '../config/database';
+import { config } from '../config/env';
+import { logger } from '../config/logger';
+import { aiRuns, type AiCapability } from '../db/schemas/intake';
+import { getSettings } from './settings.service';
+
+// Calls the AI service (isanomed-ai) under the contract in
+// isanomed-contracts/schemas/ai/ai-service.v1.schema.json.
+// Every call is recorded in ai_runs with its trace (AI13). Any failure returns { ok: false } so the
+// caller carries on without AI (AI12); nothing here throws for an AI problem.
+
+const sourceId = z.string().regex(/^(concern|profile|answer:[a-z0-9_]{1,64})$/);
+
+const traceSchema = z.object({
+  capability: z.enum(['extract', 'interview', 'summary']),
+  requestId: z.string(),
+  model: z.string(),
+  promptVersion: z.string(),
+  schemaVersion: z.string(),
+  configVersion: z.string(),
+  latencyMs: z.number().int().nonnegative(),
+  rejectedItems: z.number().int().nonnegative(),
+});
+
+export const extractResultSchema = z.object({
+  symptoms: z
+    .array(
+      z.object({
+        code: z.string().nullable(),
+        label: z.string().max(120),
+        status: z.enum(['reported', 'denied', 'uncertain']),
+        onset: z.string().max(120).nullable().optional(),
+        severity: z.enum(['mild', 'moderate', 'severe']).nullable().optional(),
+        sourceIds: z.array(sourceId).min(1),
+        quote: z.string().max(300),
+      }),
+    )
+    .max(30),
+  missingInformation: z.array(z.string().max(200)).max(10),
+  conflicts: z.array(z.object({ description: z.string().max(300), sourceIds: z.array(sourceId).min(2) })).max(10),
+});
+export type ExtractResult = z.infer<typeof extractResultSchema>;
+
+export const interviewResultSchema = z.object({
+  questionIds: z.array(z.string()).max(5),
+  done: z.boolean(),
+});
+export type InterviewResult = z.infer<typeof interviewResultSchema>;
+
+export const summaryResultSchema = z.object({
+  statements: z
+    .array(z.object({ text: z.string().max(400), sourceIds: z.array(sourceId).min(1), certainty: z.enum(['supported', 'uncertain']) }))
+    .max(20),
+  uncertainties: z.array(z.object({ text: z.string().max(300), sourceIds: z.array(sourceId) })).max(10),
+  notice: z.string().min(1),
+});
+export type SummaryResult = z.infer<typeof summaryResultSchema>;
+
+const resultSchemas = {
+  extract: extractResultSchema,
+  interview: interviewResultSchema,
+  summary: summaryResultSchema,
+} as const;
+
+const paths: Record<AiCapability, string> = {
+  extract: '/v1/extract',
+  interview: '/v1/interview/next',
+  summary: '/v1/summary',
+};
+
+const killSwitch: Record<AiCapability, 'aiExtractEnabled' | 'aiInterviewEnabled' | 'aiSummaryEnabled'> = {
+  extract: 'aiExtractEnabled',
+  interview: 'aiInterviewEnabled',
+  summary: 'aiSummaryEnabled',
+};
+
+type ResultOf<C extends AiCapability> = z.infer<(typeof resultSchemas)[C]>;
+
+export type AiCallOutcome<C extends AiCapability> =
+  | { ok: true; runId: string; result: ResultOf<C>; trace: z.infer<typeof traceSchema>; code?: undefined }
+  | { ok: false; runId: string | null; code: string; result?: undefined };
+
+/** Whether the backend may call this capability at all (configured and not switched off). */
+export const aiCapabilityAvailable = async (capability: AiCapability): Promise<boolean> => {
+  if (!config.ai.serviceUrl || !config.ai.serviceToken) return false;
+  const settings = await getSettings();
+  return settings[killSwitch[capability]];
+};
+
+/** Called only with information the intake service has already reduced to an IntakeContext. */
+export const callAi = async <C extends AiCapability>(
+  capability: C,
+  body: Record<string, unknown>,
+  meta: { intakeId: string; patientUserId: string; contentVersion: string },
+  /**
+   * Backend-side checks on top of the schema (e.g. source ids must exist). Returns the result to
+   * store, with items it removed counted; or null when nothing usable is left.
+   */
+  check?: (result: ResultOf<C>) => { result: ResultOf<C>; removed: number } | null,
+): Promise<AiCallOutcome<C>> => {
+  if (!(await aiCapabilityAvailable(capability))) return { ok: false, runId: null, code: 'DISABLED' };
+
+  const requestId = randomUUID();
+  const started = Date.now();
+  const record = async (row: Partial<typeof aiRuns.$inferInsert> & { status: 'succeeded' | 'failed' }) => {
+    try {
+      const [run] = await db
+        .insert(aiRuns)
+        .values({
+          intakeId: meta.intakeId,
+          patientUserId: meta.patientUserId,
+          capability,
+          requestId,
+          contentVersion: meta.contentVersion,
+          latencyMs: Date.now() - started,
+          ...row,
+        })
+        .returning({ runId: aiRuns.runId });
+      return run.runId;
+    } catch (error) {
+      logger.error(`AI run could not be recorded (${capability}, ${requestId}): ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
+  };
+  const fail = async (code: string, extra: Partial<typeof aiRuns.$inferInsert> = {}): Promise<AiCallOutcome<C>> => {
+    logger.warn(`AI ${capability} call failed: ${code} (request ${requestId})`);
+    return { ok: false, runId: await record({ status: 'failed', errorCode: code, ...extra }), code };
+  };
+
+  let response: Response;
+  try {
+    response = await fetch(`${config.ai.serviceUrl}${paths[capability]}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${config.ai.serviceToken}`,
+        'x-request-id': requestId,
+        'x-caller': 'careconect-bn',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(config.ai.timeoutMs),
+    });
+  } catch (error) {
+    const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+    return fail(timedOut ? 'TIMEOUT' : 'UNREACHABLE');
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    return fail(`HTTP_${response.status}`);
+  }
+  if (!response.ok) {
+    const code = z.object({ error: z.object({ code: z.string().max(40) }) }).safeParse(payload);
+    return fail(code.success ? code.data.error.code : `HTTP_${response.status}`);
+  }
+
+  const parsed = z.object({ result: resultSchemas[capability], trace: traceSchema }).safeParse(payload);
+  if (!parsed.success || parsed.data.trace.capability !== capability) return fail('CONTRACT_MISMATCH');
+  const { trace } = parsed.data;
+  const traceColumns = {
+    model: trace.model.slice(0, 100),
+    promptVersion: trace.promptVersion.slice(0, 100),
+    schemaVersion: trace.schemaVersion.slice(0, 50),
+    configVersion: trace.configVersion.slice(0, 50),
+  };
+
+  let result = parsed.data.result as ResultOf<C>;
+  let removed = 0;
+  if (check) {
+    const checked = check(result);
+    if (!checked) return fail('INVALID_OUTPUT', { ...traceColumns, rejectedItems: trace.rejectedItems });
+    result = checked.result;
+    removed = checked.removed;
+  }
+
+  const runId = await record({
+    status: 'succeeded',
+    ...traceColumns,
+    rejectedItems: trace.rejectedItems + removed,
+    output: result,
+  });
+  if (!runId) return { ok: false, runId: null, code: 'NOT_RECORDED' };
+  return { ok: true, runId, result, trace };
+};

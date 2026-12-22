@@ -44,6 +44,18 @@ const envSchema = z.object({
   // PC04: how often due appointment reminders are checked (0 turns reminders off).
   REMINDER_INTERVAL_MINUTES: z.coerce.number().min(0).default(10),
 
+  // Section 6: AI service (isanomed-ai) and clinical content (isanomed-clinical).
+  // Without AI_SERVICE_URL every intake runs as a fixed form (AI12).
+  AI_SERVICE_URL: z.string().url().optional(),
+  AI_SERVICE_TOKEN: z.string().min(32, 'AI_SERVICE_TOKEN must be at least 32 characters').optional(),
+  AI_SERVICE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(45000),
+  CLINICAL_CONTENT_DIR: z.string().default('../isanomed-clinical'),
+  SYMPTOM_VOCABULARY: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/).default('symptom-vocabulary@0.1.0'),
+  INTAKE_GRAPH: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/, 'INTAKE_GRAPH must look like general-intake@0.1.0').default('general-intake@0.1.0'),
+  // Draft (not clinically approved) content is refused in production unless this is 'true'.
+  ALLOW_DRAFT_CLINICAL_CONTENT: z.enum(['true', 'false']).optional(),
+  INTAKES_PER_PATIENT_PER_DAY: z.coerce.number().int().min(1).max(100).default(10),
+
   // Resend (https://resend.com)
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM_ADDRESS: z.string().default('IsanoMed <no-reply@isanomed.org>'),
@@ -84,6 +96,10 @@ if (parsed.NODE_ENV === 'production') {
   if (internalIce) {
     console.warn('VIDEO_STUN_URLS / VIDEO_TURN_URLS point at coturn/localhost, which browsers cannot reach. Use the public host of the TURN server.');
   }
+}
+
+if (parsed.AI_SERVICE_URL && !parsed.AI_SERVICE_TOKEN) {
+  throw new Error('AI_SERVICE_URL is set but AI_SERVICE_TOKEN is missing');
 }
 
 const envVars = parsed;
@@ -130,6 +146,20 @@ export const config = {
   },
   reminders: {
     intervalMinutes: envVars.REMINDER_INTERVAL_MINUTES,
+  },
+  ai: {
+    serviceUrl: envVars.AI_SERVICE_URL?.replace(/\/+$/, ''),
+    serviceToken: envVars.AI_SERVICE_TOKEN,
+    timeoutMs: envVars.AI_SERVICE_TIMEOUT_MS,
+  },
+  clinicalContent: {
+    dir: envVars.CLINICAL_CONTENT_DIR,
+    intakeGraph: envVars.INTAKE_GRAPH,
+    symptomVocabulary: envVars.SYMPTOM_VOCABULARY,
+    allowDraft: envVars.ALLOW_DRAFT_CLINICAL_CONTENT
+      ? envVars.ALLOW_DRAFT_CLINICAL_CONTENT === 'true'
+      : envVars.NODE_ENV !== 'production',
+    intakesPerPatientPerDay: envVars.INTAKES_PER_PATIENT_PER_DAY,
   },
   pesapal: {
     environment: envVars.PESAPAL_ENVIRONMENT,

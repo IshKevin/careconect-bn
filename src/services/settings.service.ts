@@ -11,6 +11,9 @@ import { logger } from '../config/logger';
 //   Security emails (password reset, email verification) are always sent.
 // - patientChangeCutoffHours: patients (and sponsors) cannot cancel or move an appointment that
 //   starts within this many hours (PC03 facility policy); the doctor can still change it.
+// - aiExtractEnabled / aiInterviewEnabled / aiSummaryEnabled (AI16 kill switch): false stops the
+//   backend calling that AI capability (at once on this server, within 15 seconds on others).
+//   Intake carries on as a fixed form.
 // - maintenanceMode + maintenanceMessage: the web app shows the message, and the API refuses
 //   changes (POST, PUT, PATCH, DELETE) from everyone except admins. Reading and signing in still work.
 
@@ -21,6 +24,9 @@ export const settingsSchema = z.object({
   maintenanceMode: z.boolean(),
   maintenanceMessage: z.string().trim().max(300, 'Keep the message under 300 characters'),
   patientChangeCutoffHours: z.number().int().min(0, 'Use 0 or more hours').max(72, 'Use at most 72 hours'),
+  aiExtractEnabled: z.boolean(),
+  aiInterviewEnabled: z.boolean(),
+  aiSummaryEnabled: z.boolean(),
 });
 
 export type SystemSettings = z.infer<typeof settingsSchema>;
@@ -32,6 +38,9 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   maintenanceMode: false,
   maintenanceMessage: 'IsanoMed is undergoing maintenance. You can still view your information; changes are paused for a short while.',
   patientChangeCutoffHours: 2,
+  aiExtractEnabled: true,
+  aiInterviewEnabled: true,
+  aiSummaryEnabled: true,
 };
 
 export interface SettingsView extends SystemSettings {

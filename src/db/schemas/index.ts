@@ -244,3 +244,17 @@ export type {
   CarePlanStatus,
   ContactVerificationStatus,
 } from './patient-health';
+export { intakeSessions, intakeAnswers, aiRuns, aiFeedback, INTAKE_STATUSES, INTAKE_STAGES, AI_CAPABILITIES, AI_FEEDBACK_ACTIONS } from './intake';
+export type {
+  IntakeSession,
+  IntakeAnswer,
+  IntakeAnswerValue,
+  IntakeProfile,
+  IntakeStatus,
+  IntakeStage,
+  IntakeMode,
+  AiRun,
+  AiFeedback,
+  AiCapability,
+  AiFeedbackAction,
+} from './intake';
