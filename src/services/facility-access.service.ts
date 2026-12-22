@@ -1,8 +1,8 @@
 import { and, eq } from 'drizzle-orm';
 import { db } from '../config/database';
 import { facilities, facilityMemberships, organizations, users } from '../db/schemas';
-import type { FacilityMembership } from '../db/schemas/organizations';
-import { AuthorizationError, NotFoundError } from '../utils/errors';
+import type { FacilityMembership, MembershipRole } from '../db/schemas/organizations';
+import { AuthorizationError, NotFoundError, ValidationError } from '../utils/errors';
 
 // Who may act inside a facility. Read from the database on every call (never cached or put in a
 // token), so suspending a member, a facility or an organization takes effect on the next request.
@@ -68,4 +68,28 @@ export const assertCanViewFacility = async (actor: FacilityActor, facilityId: st
     throw new AuthorizationError('You are not an active member of this facility');
   }
   return context;
+};
+
+/**
+ * Section 9: platform admins, or an active member of the facility holding one of these roles.
+ * Returns the actor's membership (null for platform admins).
+ */
+export const assertFacilityRole = async (actor: FacilityActor, facilityId: string, roles: MembershipRole[]) => {
+  const context = await getFacilityOrThrow(facilityId);
+  if (isPlatformAdmin(actor)) return { ...context, actorMembership: null as FacilityMembership | null };
+  const membership = await getEffectiveMembership(actor.userId, facilityId);
+  if (!membership) throw new AuthorizationError('You are not an active member of this facility');
+  if (!roles.includes(membership.role)) throw new AuthorizationError('Your role at this facility does not allow this');
+  return { ...context, actorMembership: membership as FacilityMembership | null };
+};
+
+/** FA01/FA15: new operations (bookings, services, schedules, check-ins) need a verified facility of an active organization. */
+export const assertFacilityOperational = (context: { facility: { verificationStatus: string; name: string }; organizationStatus: string }) => {
+  if (context.facility.verificationStatus !== 'verified' || context.organizationStatus !== 'active') {
+    throw new ValidationError(
+      context.facility.verificationStatus === 'suspended' || context.organizationStatus === 'suspended'
+        ? `${context.facility.name} is suspended. Existing records are kept, but new operations are blocked.`
+        : `${context.facility.name} is not approved yet`,
+    );
+  }
 };

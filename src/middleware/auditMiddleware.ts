@@ -28,7 +28,10 @@ const auditRequest = (options: { includeReads: boolean }): RequestHandler => (re
     res.once('finish', () => {
       // A handler that learns whose record it was (a consultation by its ID) sets res.locals.auditSubjectUserId.
       const lateSubject = typeof res.locals.auditSubjectUserId === 'string' ? res.locals.auditSubjectUserId : undefined;
-      finishAuditEvent(logId, res.statusCode, lateSubject ? { subjectUserId: lateSubject } : undefined).catch((error: unknown) => {
+      // FA02: a handler that changes a record can list what changed (field: { from, to }).
+      const changes = res.locals.auditChanges && typeof res.locals.auditChanges === 'object' ? res.locals.auditChanges : undefined;
+      const extra = { ...(lateSubject ? { subjectUserId: lateSubject } : {}), ...(changes ? { changes } : {}) };
+      finishAuditEvent(logId, res.statusCode, Object.keys(extra).length ? extra : undefined).catch((error: unknown) => {
         logger.error('Failed to finalize audit event', {
           logId,
           error: error instanceof Error ? error.message : String(error),

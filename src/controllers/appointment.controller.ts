@@ -9,6 +9,7 @@ import {
   rescheduleAppointmentSchema,
 } from '../db/schemas/appointments';
 import { z } from 'zod';
+import { facilitySlots } from '../services/facility-catalogue.service';
 import { eq } from 'drizzle-orm';
 import { db } from '../config/database';
 import { doctors } from '../db/schemas';
@@ -356,7 +357,8 @@ export class AppointmentController {
     const startTime = Date.now();
     try {
       const { appointmentId } = req.params;
-      const updated = await this.appointmentService.cancelAppointment(req.user!, appointmentId);
+      const { reason } = z.object({ reason: z.string().trim().max(500).optional() }).parse(req.body ?? {});
+      const updated = await this.appointmentService.cancelAppointment(req.user!, appointmentId, reason);
       return res
         .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
         .status(200)
@@ -386,7 +388,11 @@ export class AppointmentController {
     const startTime = Date.now();
     try {
       const { doctorId, date } = req.params;
-      const slots = await this.appointmentService.getAvailableTimeSlots(doctorId, date);
+      // FA05: with ?serviceId=, the slots come from the doctor's approved hours at that facility.
+      const serviceId = typeof req.query.serviceId === 'string' && /^[0-9a-f-]{36}$/i.test(req.query.serviceId) ? req.query.serviceId : undefined;
+      const slots = serviceId
+        ? await facilitySlots(serviceId, doctorId, date)
+        : await this.appointmentService.getAvailableTimeSlots(doctorId, date);
       return res
         .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
         .status(200)

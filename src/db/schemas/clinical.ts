@@ -4,7 +4,7 @@ import { facilities } from './facilities';
 
 // Section 8: clinical workspace. See migration 0014_clinical_workspace.sql.
 
-export const CREDENTIAL_KINDS = ['medical_licence', 'nursing_licence', 'qualification', 'identity'] as const;
+export const CREDENTIAL_KINDS = ['medical_licence', 'nursing_licence', 'pharmacy_licence', 'laboratory_licence', 'qualification', 'identity'] as const;
 export type CredentialKind = (typeof CREDENTIAL_KINDS)[number];
 export type CredentialStatus = 'pending' | 'verified' | 'rejected' | 'revoked';
 
@@ -132,6 +132,9 @@ export const prescriptions = pgTable('prescriptions', {
   cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
   cancelledBy: uuid('cancelled_by').references(() => users.userId),
   cancelReason: varchar('cancel_reason', { length: 500 }),
+  // PH09: set once, when a pharmacy dispenses it.
+  dispensedOrderId: uuid('dispensed_order_id'),
+  dispensedAt: timestamp('dispensed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

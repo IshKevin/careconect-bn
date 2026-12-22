@@ -201,8 +201,8 @@ export {
 
 export type { SponsorLink, SponsorLinkStatus } from './sponsor-links';
 
-export { facilities, facilityVerificationEnum } from './facilities';
-export type { Facility, FacilityVerificationStatus } from './facilities';
+export { facilities, facilityVerificationEnum, FACILITY_TYPES } from './facilities';
+export type { Facility, FacilityVerificationStatus, OpeningHours } from './facilities';
 export { refunds, refundsRelations, refundStatusEnum } from './refunds';
 export type { Refund, RefundStatus } from './refunds';
 export { reconciliationRuns } from './reconciliation';
@@ -271,3 +271,5 @@ export {
 } from './emergency';
 export type { EmergencyCase, TriageLevel, CaseLevel, CaseStatus, SignalSource, CaseLocation, NotificationStatus } from './emergency';
 export * from './clinical';
+export * from './facility-workspace';
+export * from './pharmacy-lab';

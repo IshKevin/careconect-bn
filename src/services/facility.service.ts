@@ -1,6 +1,7 @@
-import { eq, inArray, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db } from '../config/database';
-import { doctors, facilities, invoices, organizations, refunds } from '../db/schemas';
+import { doctors, facilities, organizations } from '../db/schemas';
+import { facilityInvoices } from './facility-operations.service';
 import type { FacilityType } from '../db/schemas/facilities';
 import { ensureDoctorMembership } from './membership.service';
 import { ConflictError, NotFoundError, ValidationError, isUniqueViolation } from '../utils/errors';
@@ -94,71 +95,44 @@ export const assignDoctorToFacility = async (doctorId: string, facilityId: strin
   return { doctorId: doctor.doctorId, facilityId: doctor.facilityId };
 };
 
-// Gross paid invoices for the facility's doctors, minus processed refunds. Money in, money out.
+// Gross paid invoices of the facility, minus processed refunds. Money in, money out. Uses the same
+// attribution as the facility's own billing view (FA11), so the two always agree.
 export const facilitySettlement = async (facilityId: string) => {
   const [facility] = await db.select().from(facilities).where(eq(facilities.facilityId, facilityId)).limit(1);
   if (!facility) throw new NotFoundError('Facility');
 
-  const doctorRows = await db
-    .select({ doctorId: doctors.doctorId })
-    .from(doctors)
-    .where(eq(doctors.facilityId, facilityId));
-  const doctorIds = doctorRows.map((d) => d.doctorId);
-
-  const empty = { facility, invoicedCount: 0, paidGross: '0.00', refunded: '0.00', netSettlable: '0.00', pendingInvoices: '0.00', byDoctor: [] as unknown[] };
-  if (doctorIds.length === 0) return empty;
-
-  const invoiceRows = await db
-    .select({
-      doctorId: invoices.doctorId,
-      invoiceId: invoices.invoiceId,
-      status: invoices.invoiceStatus,
-      total: invoices.totalAmount,
-    })
-    .from(invoices)
-    .where(inArray(invoices.doctorId, doctorIds));
-
-  const refundRows = await db
-    .select({ invoiceId: refunds.invoiceId, amount: refunds.amount })
-    .from(refunds)
-    .where(eq(refunds.status, 'processed'));
-  const refundedByInvoice = new Map<string, number>();
-  for (const r of refundRows) {
-    refundedByInvoice.set(r.invoiceId, (refundedByInvoice.get(r.invoiceId) ?? 0) + Number(r.amount));
-  }
-
-  const toCents = (n: number) => Math.round(n * 100);
+  const rows = await facilityInvoices(facilityId);
+  const toCents = (n: string | number) => Math.round(Number(n) * 100);
+  const money = (c: number) => (c / 100).toFixed(2);
   let paidGross = 0;
   let refunded = 0;
   let pending = 0;
   const perDoctor = new Map<string, { doctorId: string; paidGross: number; refunded: number }>();
-  for (const inv of invoiceRows) {
-    const total = Number(inv.total);
+  for (const inv of rows) {
+    const total = toCents(inv.total);
     const entry = perDoctor.get(inv.doctorId) ?? { doctorId: inv.doctorId, paidGross: 0, refunded: 0 };
     if (inv.status === 'paid' || inv.status === 'refunded') {
       paidGross += total;
       entry.paidGross += total;
-      const r = refundedByInvoice.get(inv.invoiceId) ?? 0;
-      refunded += r;
-      entry.refunded += r;
+      refunded += inv.refundedCents;
+      entry.refunded += inv.refundedCents;
     }
     if (inv.status === 'pending') pending += total;
     perDoctor.set(inv.doctorId, entry);
   }
 
-  const money = (cents: number) => (cents / 100).toFixed(2);
   return {
     facility,
-    invoicedCount: invoiceRows.length,
-    paidGross: money(toCents(paidGross)),
-    refunded: money(toCents(refunded)),
-    netSettlable: money(toCents(paidGross) - toCents(refunded)),
-    pendingInvoices: money(toCents(pending)),
+    invoicedCount: rows.length,
+    paidGross: money(paidGross),
+    refunded: money(refunded),
+    netSettlable: money(paidGross - refunded),
+    pendingInvoices: money(pending),
     byDoctor: [...perDoctor.values()].map((d) => ({
       doctorId: d.doctorId,
-      paidGross: money(toCents(d.paidGross)),
-      refunded: money(toCents(d.refunded)),
-      net: money(toCents(d.paidGross) - toCents(d.refunded)),
+      paidGross: money(d.paidGross),
+      refunded: money(d.refunded),
+      net: money(d.paidGross - d.refunded),
     })),
   };
 };

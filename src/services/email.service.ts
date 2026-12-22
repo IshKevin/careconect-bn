@@ -25,7 +25,8 @@ export type EmailTemplateName =
   | 'appointment-reminder'
   | 'emergency-contact-alert'
   | 'emergency-responder-alert'
-  | 'new-message';
+  | 'new-message'
+  | 'facility-update';
 
 export interface RenderedEmail {
   subject: string;
@@ -97,6 +98,17 @@ export const templates: Record<EmailTemplateName, (data: Record<string, string>)
        <p><a href="${escapeHtml(link)}">Sign in to read it</a>.</p>`,
     ),
     text: `${senderName} sent you a message on IsanoMed. Sign in to read it: ${link}`,
+  }),
+
+  // FA12: an operational notice to facility staff. Only the title is sent, never patient or clinical details.
+  'facility-update': ({ facilityName, title, link }) => ({
+    subject: `${facilityName}: ${title}`,
+    html: layout(
+      title,
+      `<p>There is an update for ${escapeHtml(facilityName)} on IsanoMed: ${escapeHtml(title)}.</p>
+       <p><a href="${escapeHtml(link)}">Sign in to see it</a>.</p>`,
+    ),
+    text: `There is an update for ${facilityName} on IsanoMed: ${title}. Sign in to see it: ${link}`,
   }),
 
   // Appointment emails say who and when, never why.

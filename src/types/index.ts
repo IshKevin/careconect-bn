@@ -20,7 +20,7 @@ declare module 'express' {
 }
 
 // User types
-export type UserType = 'patient' | 'doctor' | 'nurse' | 'admin' | 'super_admin' | 'sponsor';
+export type UserType = 'patient' | 'doctor' | 'nurse' | 'staff' | 'admin' | 'super_admin' | 'sponsor';
 
 export type AccountStatus = 'active' | 'inactive' | 'suspended' | 'pending_verification' | 'deactivated';
 

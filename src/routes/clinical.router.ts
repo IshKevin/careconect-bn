@@ -94,6 +94,8 @@ const id = (req: Request, name: string) => parse(uuid, req.params[name]);
 const clinician = requireRole(['doctor', 'nurse']);
 const clinicianOrAdmin = requireRole(['doctor', 'nurse', 'admin', 'super_admin']);
 const patientOnly = requireRole(['patient']);
+/** Section 10: pharmacists and laboratory staff (staff accounts) also hold licences. */
+const licensed = requireRole(['doctor', 'nurse', 'staff']);
 
 /** Audit reads and writes on a case with its patient as the subject (PA07). */
 const caseSubject: RequestHandler = (req, res, next) => {
@@ -121,7 +123,7 @@ const licenceSchema = z.object({
   details: z.string().trim().max(1000).optional(),
 });
 
-router.get('/me', requireAuth, clinician, wrap((req) => myProfessionalProfile(me(req))));
+router.get('/me', requireAuth, licensed, wrap((req) => myProfessionalProfile(me(req))));
 router.post(
   '/registration',
   requireAuth,
@@ -132,7 +134,7 @@ router.post(
 router.post(
   '/credentials',
   requireAuth,
-  clinician,
+  licensed,
   auditActivity,
   wrap((req) => submitCredential(me(req), parse(licenceSchema.extend({ kind: z.enum(CREDENTIAL_KINDS) }), req.body) as CredentialInput), 201),
 );

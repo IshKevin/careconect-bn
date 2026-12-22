@@ -89,12 +89,33 @@ const checkDates = (c: CredentialInput) => {
   if (c.issuedOn && c.issuedOn > today()) throw new ValidationError('The issue date cannot be in the future');
   if (c.expiresOn && c.issuedOn && c.expiresOn <= c.issuedOn) throw new ValidationError('The expiry date must be after the issue date');
   if (c.expiresOn && c.expiresOn < today()) throw new ValidationError('This credential has already expired');
-  if ((c.kind === 'medical_licence' || c.kind === 'nursing_licence') && !c.expiresOn) {
+  if (c.kind.endsWith('_licence') && !c.expiresOn) {
     throw new ValidationError('Enter the licence expiry date');
   }
 };
 
+/** Section 10: pharmacists and laboratory staff hold staff accounts and their own licences. */
+const STAFF_LICENCES: CredentialKind[] = ['pharmacy_licence', 'laboratory_licence'];
+
 export const submitCredential = async (user: { userId: string; userType: string }, input: CredentialInput) => {
+  if (STAFF_LICENCES.includes(input.kind) || user.userType === 'staff') {
+    if (user.userType !== 'staff') throw new ValidationError('Pharmacy and laboratory licences are submitted from a staff account');
+    if (!STAFF_LICENCES.includes(input.kind)) throw new ValidationError('Staff accounts submit a pharmacy or laboratory licence');
+    checkDates(input);
+    const [row] = await db
+      .insert(professionalCredentials)
+      .values({
+        userId: user.userId,
+        kind: input.kind,
+        issuer: input.issuer,
+        number: input.number,
+        issuedOn: input.issuedOn ?? null,
+        expiresOn: input.expiresOn ?? null,
+        details: input.details ?? null,
+      })
+      .returning();
+    return row;
+  }
   const profession = professionOf(user.userType);
   if (!profession) throw new AuthorizationError('Only clinicians submit professional credentials');
   if (input.kind === 'medical_licence' && profession !== 'doctor') throw new ValidationError('Nurses submit a nursing licence');
@@ -213,7 +234,7 @@ export const reviewCredential = async (
   }
   if (input.decision !== 'verified' && !input.notes) throw new ValidationError('Say why');
   const expiresOn = input.expiresOn ?? c.expiresOn;
-  if (input.decision === 'verified' && (c.kind === 'medical_licence' || c.kind === 'nursing_licence')) {
+  if (input.decision === 'verified' && c.kind.endsWith('_licence')) {
     if (!expiresOn) throw new ValidationError('Record the licence expiry date before verifying it');
     if (expiresOn < today()) throw new ValidationError('This licence has expired');
   }
@@ -382,6 +403,23 @@ export const listClinicians = async (profession?: Profession) => {
   return rows
     .filter((r) => !seen.has(r.userId) && seen.add(r.userId))
     .map((r) => ({ userId: r.userId, profession: r.userType as Profession, name: [r.firstName, r.lastName].filter(Boolean).join(' '), specialty: r.specialty ?? null }));
+};
+
+/** PH04/LAB06: does this user hold a verified, unexpired licence of this kind right now? */
+export const hasVerifiedLicence = async (userId: string, kind: CredentialKind) => {
+  const [row] = await db
+    .select({ id: professionalCredentials.credentialId })
+    .from(professionalCredentials)
+    .innerJoin(users, eq(users.userId, professionalCredentials.userId))
+    .where(and(
+      eq(professionalCredentials.userId, userId),
+      eq(professionalCredentials.kind, kind),
+      eq(professionalCredentials.status, 'verified'),
+      eq(users.accountStatus, 'active'),
+      or(isNull(professionalCredentials.expiresOn), gte(professionalCredentials.expiresOn, today())),
+    ))
+    .limit(1);
+  return Boolean(row);
 };
 
 export const nameOf = async (userId: string | null | undefined) => {

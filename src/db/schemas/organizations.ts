@@ -18,6 +18,8 @@ export const organizations = pgTable('organizations', {
   district: varchar('district', { length: 100 }),
   contactEmail: varchar('contact_email', { length: 255 }),
   contactPhone: varchar('contact_phone', { length: 20 }),
+  // FA01: set when the organization was created by a facility's own registration.
+  registeredBy: uuid('registered_by'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

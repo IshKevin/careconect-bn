@@ -1,4 +1,4 @@
-import { pgTable, uuid, pgEnum, date, time, decimal, timestamp } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, pgEnum, date, time, decimal, timestamp, varchar } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { createSelectSchema } from 'drizzle-zod';
 import { z } from 'zod';
@@ -36,6 +36,11 @@ export const appointments = pgTable('appointments', {
   consultationFee: decimal('consultation_fee', { precision: 10, scale: 2 }).default('0.00').notNull(),
   // PC04: set when the reminder is sent; cleared when the appointment moves.
   reminderSentAt: timestamp('reminder_sent_at', { withTimezone: true }),
+  // FA07: set when the appointment is at a facility, for one of its approved services.
+  facilityId: uuid('facility_id'),
+  serviceId: uuid('service_id'),
+  cancellationReason: varchar('cancellation_reason', { length: 500 }),
+  cancelledBy: uuid('cancelled_by'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -133,6 +138,8 @@ export const appointmentWithDetailsSchema = z.object({
 // Appointment booking request schema
 export const bookAppointmentSchema = z.object({
   doctorId: z.string().uuid('Invalid doctor ID'),
+  // FA06/FA07: book a facility's approved service. The doctor must work there on approved hours.
+  serviceId: z.string().uuid('Invalid service ID').optional(),
   appointmentType: z.enum(['consultation', 'follow_up', 'emergency', 'telemedicine', 'routine_checkup']).default('consultation'),
   scheduledDate: z.string().regex(dateRegex, 'Date must be in YYYY-MM-DD format').refine(isValidFutureDate, {
     message: 'Appointment date cannot be in the past',
@@ -141,7 +148,7 @@ export const bookAppointmentSchema = z.object({
 });
 
 export const doctorBookAppointmentSchema = bookAppointmentSchema
-  .omit({ doctorId: true })
+  .omit({ doctorId: true, serviceId: true })
   .extend({ patientId: z.string().uuid('Invalid patient ID') });
 
 // Appointment filters for queries

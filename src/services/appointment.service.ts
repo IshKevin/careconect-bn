@@ -1,7 +1,7 @@
 import { eq, and, like, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../config/database';
-import { users, userProfiles, doctors, appointments, doctorAvailability } from '../db/schemas';
+import { users, userProfiles, doctors, appointments, doctorAvailability, facilities, facilityServices } from '../db/schemas';
 import { appointmentStart, notifyAppointmentChange } from './appointment-notify.service';
 import { getSettings } from './settings.service';
 import { isUniqueViolation } from '../utils/errors';
@@ -19,6 +19,8 @@ import {
 import { NotFoundError, ConflictError, ValidationError, AuthorizationError } from '../utils/errors';
 import { v4 as uuidv4 } from 'uuid';
 import { AccessRequester, canActForPatient, hasCareRelationship } from './access.service';
+import { facilityBookingContext, facilitySlots } from './facility-catalogue.service';
+import { notifyFacilityOfPatientCancellation, syncQueueWithAppointment } from './facility-operations.service';
 
 // A clash on the active-slot unique index (two bookings at the same moment) becomes a 409.
 const insertOrConflict = async <T>(query: PromiseLike<T>, message = 'Time slot is not available'): Promise<T> => {
@@ -89,8 +91,12 @@ export class AppointmentService {
       throw new NotFoundError('Active doctor');
     }
 
-    // PC02: the time must be one of the doctor's open slots (working hours, not booked, not past).
-    const openSlots = await this.getAvailableTimeSlots(doctorId, scheduledDate);
+    // FA06/FA07: a facility booking is for an approved service, with a doctor who works there, inside
+    // their approved hours. Otherwise (PC02) the time must be one of the doctor's own open slots.
+    const facilityContext = data.serviceId ? await facilityBookingContext(data.serviceId, doctorId) : null;
+    const openSlots = facilityContext
+      ? await facilitySlots(data.serviceId!, doctorId, scheduledDate)
+      : await this.getAvailableTimeSlots(doctorId, scheduledDate);
     if (!openSlots.includes(scheduledTime)) {
       throw new ConflictError('Time slot is not available');
     }
@@ -105,7 +111,9 @@ export class AppointmentService {
       appointmentStatus: 'scheduled',
       scheduledDate,
       scheduledTime,
-      consultationFee: doctor[0].doctors.consultationFee,
+      consultationFee: facilityContext ? facilityContext.service.price : doctor[0].doctors.consultationFee,
+      facilityId: facilityContext?.service.facilityId ?? null,
+      serviceId: facilityContext?.service.serviceId ?? null,
       createdAt: new Date(),
       updatedAt: new Date(),
     }));
@@ -178,6 +186,14 @@ export class AppointmentService {
       .sort();
   }
 
+  // Open slots to move an existing appointment to: a facility appointment stays inside the doctor's
+  // approved hours at that facility (and is refused while the facility is suspended).
+  private async slotsForMove(appointment: { doctorId: string; serviceId: string | null }, date: string) {
+    return appointment.serviceId
+      ? facilitySlots(appointment.serviceId, appointment.doctorId, date)
+      : this.getAvailableTimeSlots(appointment.doctorId, date);
+  }
+
   // List appointments with filters
   async listAppointments(filters: AppointmentFilters) {
     const {
@@ -204,6 +220,12 @@ export class AppointmentService {
         scheduledDate: appointments.scheduledDate,
         scheduledTime: appointments.scheduledTime,
         consultationFee: appointments.consultationFee,
+        facilityId: appointments.facilityId,
+        facilityName: facilities.name,
+        facilityStatus: facilities.verificationStatus,
+        serviceId: appointments.serviceId,
+        serviceName: facilityServices.name,
+        cancellationReason: appointments.cancellationReason,
         createdAt: appointments.createdAt,
         updatedAt: appointments.updatedAt,
         // Patient info
@@ -221,7 +243,9 @@ export class AppointmentService {
       .leftJoin(users, eq(appointments.patientId, users.userId))
       .leftJoin(userProfiles, eq(users.userId, userProfiles.userId))
       .leftJoin(doctors, eq(appointments.doctorId, doctors.doctorId))
-      .leftJoin(doctorProfiles, eq(doctors.userId, doctorProfiles.userId));
+      .leftJoin(doctorProfiles, eq(doctors.userId, doctorProfiles.userId))
+      .leftJoin(facilities, eq(facilities.facilityId, appointments.facilityId))
+      .leftJoin(facilityServices, eq(facilityServices.serviceId, appointments.serviceId));
 
     // Build conditions
     const conditions: any[] = [];
@@ -273,6 +297,11 @@ export class AppointmentService {
         scheduledDate: appointment.scheduledDate,
         scheduledTime: appointment.scheduledTime,
         consultationFee: appointment.consultationFee,
+        facility: appointment.facilityId
+          ? { facilityId: appointment.facilityId, name: appointment.facilityName, status: appointment.facilityStatus }
+          : null,
+        service: appointment.serviceId ? { serviceId: appointment.serviceId, name: appointment.serviceName } : null,
+        cancellationReason: appointment.cancellationReason,
         createdAt: appointment.createdAt,
         updatedAt: appointment.updatedAt,
         patient: {
@@ -321,6 +350,12 @@ export class AppointmentService {
         scheduledDate: appointments.scheduledDate,
         scheduledTime: appointments.scheduledTime,
         consultationFee: appointments.consultationFee,
+        facilityId: appointments.facilityId,
+        facilityName: facilities.name,
+        facilityStatus: facilities.verificationStatus,
+        serviceId: appointments.serviceId,
+        serviceName: facilityServices.name,
+        cancellationReason: appointments.cancellationReason,
         createdAt: appointments.createdAt,
         updatedAt: appointments.updatedAt,
         // Patient info
@@ -336,6 +371,8 @@ export class AppointmentService {
       .leftJoin(users, eq(appointments.patientId, users.userId))
       .leftJoin(userProfiles, eq(users.userId, userProfiles.userId))
       .leftJoin(doctors, eq(appointments.doctorId, doctors.doctorId))
+      .leftJoin(facilities, eq(facilities.facilityId, appointments.facilityId))
+      .leftJoin(facilityServices, eq(facilityServices.serviceId, appointments.serviceId))
       .where(eq(appointments.appointmentId, appointmentId))
       .limit(1);
 
@@ -344,7 +381,16 @@ export class AppointmentService {
     }
 
     const appointment = result[0];
+    // FA07: where and for what the appointment is, so patient and facility see the same booking.
+    const facilityDetails = {
+      facility: appointment.facilityId
+        ? { facilityId: appointment.facilityId, name: appointment.facilityName, status: appointment.facilityStatus }
+        : null,
+      service: appointment.serviceId ? { serviceId: appointment.serviceId, name: appointment.serviceName } : null,
+      cancellationReason: appointment.cancellationReason,
+    };
     return {
+      ...facilityDetails,
       appointmentId: appointment.appointmentId,
       patientId: appointment.patientId,
       doctorId: appointment.doctorId,
@@ -444,9 +490,15 @@ export class AppointmentService {
 
     await db
       .update(appointments)
-      .set({ appointmentStatus: data.appointmentStatus, updatedAt: new Date() })
+      .set({
+        appointmentStatus: data.appointmentStatus,
+        ...(data.appointmentStatus === 'cancelled' ? { cancelledBy: userId } : {}),
+        updatedAt: new Date(),
+      })
       .where(eq(appointments.appointmentId, appointmentId));
 
+    // FA07/FA08: the facility queue follows the doctor's changes, so both views agree.
+    await syncQueueWithAppointment(appointmentId, data.appointmentStatus);
     if (data.appointmentStatus === 'cancelled') void notifyAppointmentChange(appointmentId, 'appointment-cancelled');
     return this.getAppointment(appointmentId);
   }
@@ -464,7 +516,7 @@ export class AppointmentService {
     const hasChangedSlot =
       appointment.scheduledDate !== data.scheduledDate || appointment.scheduledTime !== data.scheduledTime;
     if (hasChangedSlot) {
-      const availableSlots = await this.getAvailableTimeSlots(appointment.doctorId, data.scheduledDate);
+      const availableSlots = await this.slotsForMove(appointment, data.scheduledDate);
       if (!availableSlots.includes(data.scheduledTime)) {
         throw new ConflictError('New time slot is not available');
       }
@@ -546,7 +598,7 @@ export class AppointmentService {
     const changed = appointment.scheduledDate !== data.scheduledDate || appointment.scheduledTime !== data.scheduledTime;
     if (!changed) throw new ValidationError('Choose a different date or time');
 
-    const openSlots = await this.getAvailableTimeSlots(appointment.doctorId, data.scheduledDate);
+    const openSlots = await this.slotsForMove(appointment, data.scheduledDate);
     if (!openSlots.includes(data.scheduledTime)) {
       throw new ConflictError('New time slot is not available');
     }
@@ -555,16 +607,18 @@ export class AppointmentService {
     return this.getAppointment(appointmentId);
   }
 
-  async cancelAppointment(actor: AccessRequester, appointmentId: string): Promise<AppointmentWithDetails> {
+  async cancelAppointment(actor: AccessRequester, appointmentId: string, reason?: string): Promise<AppointmentWithDetails> {
     await this.getChangeableAppointment(actor, appointmentId);
     const [updated] = await db
       .update(appointments)
-      .set({ appointmentStatus: 'cancelled', updatedAt: new Date() })
+      .set({ appointmentStatus: 'cancelled', cancelledBy: actor.userId, cancellationReason: reason?.trim() || null, updatedAt: new Date() })
       .where(and(eq(appointments.appointmentId, appointmentId), sql`${appointments.appointmentStatus} IN ('scheduled', 'confirmed', 'rescheduled')`))
       .returning({ id: appointments.appointmentId });
     if (!updated) throw new ConflictError('This appointment changed meanwhile. Please reload it.');
 
+    await syncQueueWithAppointment(appointmentId, 'cancelled');
     void notifyAppointmentChange(appointmentId, 'appointment-cancelled');
+    void notifyFacilityOfPatientCancellation(appointmentId);
     return this.getAppointment(appointmentId);
   }
 

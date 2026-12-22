@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, pgEnum, timestamp, index, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, pgEnum, timestamp, index, jsonb, numeric, date, boolean, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { organizations } from './organizations';
 
 // A healthcare facility (hospital, clinic, practice, pharmacy, laboratory) that employs or contracts staff.
@@ -9,6 +9,9 @@ export const facilityVerificationEnum = pgEnum('facility_verification_status', [
 
 export const FACILITY_TYPES = ['hospital', 'clinic', 'private_practice', 'health_center', 'pharmacy', 'laboratory'] as const;
 export type FacilityType = (typeof FACILITY_TYPES)[number];
+
+// FA02: opening hours per weekday (0 = Sunday). A missing day means closed.
+export type OpeningHours = Partial<Record<'0' | '1' | '2' | '3' | '4' | '5' | '6', { open: string; close: string }>>;
 
 export const facilities = pgTable('facilities', {
   facilityId: uuid('facility_id').primaryKey().defaultRandom().notNull(),
@@ -23,6 +26,28 @@ export const facilities = pgTable('facilities', {
   contactPhone: varchar('contact_phone', { length: 20 }),
   verificationStatus: facilityVerificationEnum('verification_status').default('pending').notNull(),
   settlementAccountRef: varchar('settlement_account_ref', { length: 255 }),
+  // FA02: public profile.
+  address: varchar('address', { length: 500 }),
+  latitude: numeric('latitude', { precision: 9, scale: 6 }),
+  longitude: numeric('longitude', { precision: 9, scale: 6 }),
+  openingHours: jsonb('opening_hours').$type<OpeningHours>(),
+  description: varchar('description', { length: 1000 }),
+  // FA01: who registered it and who reviewed it. FA15: who suspended it and why.
+  registeredBy: uuid('registered_by'),
+  reviewNote: varchar('review_note', { length: 1000 }),
+  reviewedBy: uuid('reviewed_by'),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  suspensionReason: varchar('suspension_reason', { length: 500 }),
+  suspendedBy: uuid('suspended_by'),
+  suspendedAt: timestamp('suspended_at', { withTimezone: true }),
+  // PH01/LAB01: operating licence of a pharmacy or laboratory. PH02: how a pharmacy hands over medicines.
+  licenceNumber: varchar('licence_number', { length: 100 }),
+  licenceIssuer: varchar('licence_issuer', { length: 200 }),
+  licenceExpiresOn: date('licence_expires_on', { mode: 'string' }),
+  licenceDocumentRef: varchar('licence_document_ref', { length: 300 }),
+  offersCollection: boolean('offers_collection').notNull().default(true),
+  offersDelivery: boolean('offers_delivery').notNull().default(false),
+  deliveryDistricts: jsonb('delivery_districts').$type<string[]>(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 }, (table) => ({

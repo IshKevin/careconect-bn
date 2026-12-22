@@ -4,7 +4,7 @@ import * as bcrypt from 'bcrypt';
 import { and, eq, inArray, ne } from 'drizzle-orm';
 import { db } from '../config/database';
 import { config } from '../config/env';
-import { appointments, carePlans, carePlanVersions, consultations, doctorAvailability, doctors, facilities, facilityMemberships, invoices, organizations, patientMeasurements, patients, professionalCredentials, sponsorLinks, userProfiles, users } from '../db/schemas';
+import { appointments, departments, facilitySchedules, facilityServices, carePlans, carePlanVersions, consultations, doctorAvailability, doctors, facilities, facilityMemberships, invoices, organizations, patientMeasurements, patients, professionalCredentials, sponsorLinks, userProfiles, users } from '../db/schemas';
 import { DEMO_ACCOUNTS, DEMO_PASSWORD } from './demo-accounts';
 
 // Demo accounts for showing the app: an admin, two doctors, a patient and a sponsor, with sample data
@@ -17,7 +17,7 @@ import { DEMO_ACCOUNTS, DEMO_PASSWORD } from './demo-accounts';
 // On a production database, creating them is refused unless ALLOW_DEMO_SEED=true or SEED_DEMO_ACCOUNTS=true.
 // --disable always works. With SEED_DEMO_ACCOUNTS=true every deploy runs this script automatically.
 
-type Role = 'admin' | 'doctor' | 'nurse' | 'patient' | 'sponsor';
+type Role = 'admin' | 'doctor' | 'nurse' | 'staff' | 'patient' | 'sponsor';
 
 const ensureUser = async (
   account: { email: string; phone: string; firstName: string; lastName: string },
@@ -71,6 +71,63 @@ const ensureFacility = async (): Promise<string> => {
 };
 
 // Demo doctors work at the demo clinic as active members (PF10).
+// Section 9: a member of the demo clinic in a given role (and department).
+const ensureMembership = async (userId: string, facilityId: string, role: 'facility_admin' | 'receptionist' | 'nurse' | 'doctor', departmentId?: string): Promise<string> => {
+  const [existing] = await db
+    .select({ id: facilityMemberships.membershipId })
+    .from(facilityMemberships)
+    .where(and(eq(facilityMemberships.facilityId, facilityId), eq(facilityMemberships.userId, userId), ne(facilityMemberships.status, 'removed')))
+    .limit(1);
+  if (existing) {
+    if (departmentId) await db.update(facilityMemberships).set({ departmentId }).where(eq(facilityMemberships.membershipId, existing.id));
+    return existing.id;
+  }
+  const [row] = await db
+    .insert(facilityMemberships)
+    .values({ facilityId, userId, role, departmentId, status: 'active', approvedAt: new Date(), statusChangedAt: new Date() })
+    .returning({ id: facilityMemberships.membershipId });
+  return row.id;
+};
+
+const ensureDepartment = async (facilityId: string, name: string, code: string): Promise<string> => {
+  const [existing] = await db
+    .select({ id: departments.departmentId })
+    .from(departments)
+    .where(and(eq(departments.facilityId, facilityId), eq(departments.name, name)))
+    .limit(1);
+  if (existing) return existing.id;
+  const [row] = await db.insert(departments).values({ facilityId, name, code }).returning({ id: departments.departmentId });
+  return row.id;
+};
+
+// Approved services, so the demo clinic can be booked (marked as demo data).
+const ensureService = async (facilityId: string, departmentId: string, name: string, specialty: string, price: string) => {
+  const [existing] = await db
+    .select({ id: facilityServices.serviceId })
+    .from(facilityServices)
+    .where(and(eq(facilityServices.facilityId, facilityId), eq(facilityServices.name, name)))
+    .limit(1);
+  if (existing) return existing.id;
+  const [row] = await db
+    .insert(facilityServices)
+    .values({ facilityId, departmentId, name, specialty, price, durationMinutes: 30, status: 'approved', reviewedAt: new Date(), reviewNote: 'Demo data' })
+    .returning({ id: facilityServices.serviceId });
+  return row.id;
+};
+
+// Approved working hours at the clinic: Monday to Friday, 09:00 to 16:00, 30-minute slots.
+const ensureSchedules = async (facilityId: string, membershipId: string) => {
+  const [existing] = await db
+    .select({ id: facilitySchedules.scheduleId })
+    .from(facilitySchedules)
+    .where(and(eq(facilitySchedules.membershipId, membershipId), eq(facilitySchedules.status, 'approved')))
+    .limit(1);
+  if (existing) return;
+  await db.insert(facilitySchedules).values(
+    [1, 2, 3, 4, 5].map((dayOfWeek) => ({ facilityId, membershipId, dayOfWeek, startTime: '09:00', endTime: '16:00', slotMinutes: 30, status: 'approved' as const, reviewedAt: new Date() })),
+  );
+};
+
 const ensureDoctorMembership = async (userId: string, facilityId: string): Promise<void> => {
   const [existing] = await db
     .select({ id: facilityMemberships.membershipId })
@@ -137,10 +194,25 @@ const create = async (): Promise<void> => {
   await ensureDoctor(doctorTwoUserId, 'DEMO-MD-0002', 'Pediatrics', '7000.00', facilityId);
   await ensureDoctorMembership(doctorUserId, facilityId);
   await ensureDoctorMembership(doctorTwoUserId, facilityId);
+
+  // Section 9: departments, services, working hours and front-office staff of the demo clinic.
+  const generalDept = await ensureDepartment(facilityId, 'General Practice', 'GP');
+  const childDept = await ensureDepartment(facilityId, 'Child Health', 'PED');
+  const doctorMembership = await ensureMembership(doctorUserId, facilityId, 'doctor', generalDept);
+  const doctorTwoMembership = await ensureMembership(doctorTwoUserId, facilityId, 'doctor', childDept);
+  await ensureService(facilityId, generalDept, 'General consultation', 'General Practice', '5000.00');
+  await ensureService(facilityId, childDept, 'Child health visit', 'Pediatrics', '7000.00');
+  await ensureSchedules(facilityId, doctorMembership);
+  await ensureSchedules(facilityId, doctorTwoMembership);
+  const facilityAdminUserId = await ensureUser(DEMO_ACCOUNTS.facilityAdmin, 'staff', passwordHash);
+  const receptionistUserId = await ensureUser(DEMO_ACCOUNTS.receptionist, 'staff', passwordHash);
+  await ensureMembership(facilityAdminUserId, facilityId, 'facility_admin');
+  await ensureMembership(receptionistUserId, facilityId, 'receptionist');
   await ensureVerifiedLicence(doctorUserId, 'medical_licence', 'DEMO-MD-0001');
   await ensureVerifiedLicence(doctorTwoUserId, 'medical_licence', 'DEMO-MD-0002');
   const nurseUserId = await ensureUser(DEMO_ACCOUNTS.nurse, 'nurse', passwordHash);
   await ensureVerifiedLicence(nurseUserId, 'nursing_licence', 'DEMO-RN-0001');
+  await ensureMembership(nurseUserId, facilityId, 'nurse', generalDept);
 
   const [patientRecord] = await db.select({ patientId: patients.patientId }).from(patients).where(eq(patients.userId, patientUserId)).limit(1);
   if (!patientRecord) {
@@ -216,7 +288,7 @@ const create = async (): Promise<void> => {
   }
 
   console.log('Demo accounts ready (password for all: see DEMO_PASSWORD in src/db/demo-accounts.ts):');
-  for (const [role, account] of Object.entries(DEMO_ACCOUNTS)) console.log(`  ${role.padEnd(10)} ${account.email}`);
+  for (const [role, account] of Object.entries(DEMO_ACCOUNTS)) console.log(`  ${role.padEnd(14)} ${account.email}`);
 };
 
 const disable = async (): Promise<void> => {
