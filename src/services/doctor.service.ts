@@ -1,6 +1,7 @@
-import { eq, and, like, or, sql } from 'drizzle-orm';
+import { eq, and, like, ilike, or, sql } from 'drizzle-orm';
 import { db } from '../config/database';
-import { users, userProfiles, doctors } from '../db/schemas';
+import { users, userProfiles, doctors, facilities, organizations } from '../db/schemas';
+import { AppointmentService } from './appointment.service';
 import {
   DoctorFilters,
   UpdateDoctor,
@@ -389,13 +390,86 @@ export class DoctorService {
   }
 
   // Search active doctors for patient booking
-  async searchActiveDoctors(filters: Pick<DoctorFilters, 'specialty' | 'search' | 'page' | 'limit'>) {
-    const activeFilters = {
-      ...filters,
-      isActive: true,
+  // PC01: doctors a patient can book. Only active doctors with an active account appear; a doctor
+  // attached to a facility appears only while that facility is verified and its organization active.
+  // Contact details are not returned (this endpoint is public).
+  async searchActiveDoctors(filters: {
+    specialty?: string;
+    search?: string;
+    facilityId?: string;
+    availableOn?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const page = filters.page ?? 1;
+    const limit = filters.limit ?? 10;
+    const conditions = [
+      eq(doctors.isActive, true),
+      eq(users.accountStatus, 'active'),
+      sql`(${doctors.facilityId} IS NULL OR (${facilities.verificationStatus} = 'verified' AND ${organizations.status} = 'active'))`,
+    ];
+    if (filters.specialty) conditions.push(eq(doctors.specialty, filters.specialty as never));
+    if (filters.facilityId) conditions.push(eq(doctors.facilityId, filters.facilityId));
+    if (filters.search) {
+      const term = `%${filters.search.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+      conditions.push(
+        or(
+          ilike(userProfiles.firstName, term),
+          ilike(userProfiles.lastName, term),
+          sql`(${userProfiles.firstName} || ' ' || ${userProfiles.lastName}) ILIKE ${term}`,
+          ilike(sql`${doctors.specialty}::text`, term),
+        )!,
+      );
+    }
+
+    const rows = await db
+      .select({
+        doctorId: doctors.doctorId,
+        userId: doctors.userId,
+        facilityId: doctors.facilityId,
+        facilityName: facilities.name,
+        medicalLicenseNumber: doctors.medicalLicenseNumber,
+        specialty: doctors.specialty,
+        consultationFee: doctors.consultationFee,
+        isActive: doctors.isActive,
+        firstName: userProfiles.firstName,
+        lastName: userProfiles.lastName,
+      })
+      .from(doctors)
+      .innerJoin(users, eq(doctors.userId, users.userId))
+      .leftJoin(userProfiles, eq(users.userId, userProfiles.userId))
+      .leftJoin(facilities, eq(facilities.facilityId, doctors.facilityId))
+      .leftJoin(organizations, eq(organizations.organizationId, facilities.organizationId))
+      .where(and(...conditions))
+      .orderBy(userProfiles.firstName, userProfiles.lastName)
+      .limit(500);
+
+    // Availability depends on each doctor's schedule and bookings, so it is checked per doctor.
+    let matching = rows;
+    if (filters.availableOn) {
+      const slots = new AppointmentService();
+      const open = await Promise.all(rows.map(async (row) => (await slots.getAvailableTimeSlots(row.doctorId, filters.availableOn!)).length > 0));
+      matching = rows.filter((_, index) => open[index]);
+    }
+
+    const total = matching.length;
+    return {
+      doctors: matching.slice((page - 1) * limit, page * limit).map((doctor) => ({
+        doctorId: doctor.doctorId,
+        userId: doctor.userId,
+        facilityId: doctor.facilityId,
+        facilityName: doctor.facilityName,
+        medicalLicenseNumber: doctor.medicalLicenseNumber,
+        specialty: doctor.specialty,
+        consultationFee: doctor.consultationFee,
+        isActive: doctor.isActive,
+        user: {
+          userType: 'doctor' as const,
+          profile: doctor.firstName ? { firstName: doctor.firstName, lastName: doctor.lastName } : undefined,
+        },
+      })),
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };
-    
-    return this.listDoctors(activeFilters);
   }
 
   // Delete doctor (admin only)

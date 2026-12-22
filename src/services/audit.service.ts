@@ -48,12 +48,13 @@ export const recordAuditEvent = async (input: AuditEventInput) => {
   return record.logId;
 };
 
-export const finishAuditEvent = async (logId: string, statusCode: number) => {
+export const finishAuditEvent = async (logId: string, statusCode: number, extra?: Record<string, unknown>) => {
   await db
     .update(auditLogs)
     // Merged into what was recorded at the start, so the actor and target are kept.
     .set({
       details: sql`${auditLogs.details} || ${JSON.stringify({
+        ...extra,
         outcome: statusCode < 400 ? 'success' : 'failed',
         statusCode,
       })}::jsonb`,

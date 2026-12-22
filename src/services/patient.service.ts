@@ -68,25 +68,15 @@ const updateMedicationSchema = addMedicationSchema.extend({ startDate: dateOrEmp
 
 const toDateOrNull = (value: string | undefined) => (value === undefined ? undefined : value === '' ? null : new Date(value));
 
+// PB09. Consent choices (research, marketing, data sharing) moved to consent records (consent.service.ts);
+// fields not listed here are ignored.
 const updatePreferencesSchema = z.object({
   preferredCommunicationMethod: z.enum(['email', 'sms', 'phone', 'app_notification']).optional(),
-  appointmentReminderTiming: z.number().min(1).max(168).optional(), // 1 hour to 1 week
-  dataSharingConsent: z.object({
-    allowDataSharing: z.boolean(),
-    consentDate: z.date(),
-    consentVersion: z.string(),
-  }).optional(),
-  marketingConsent: z.boolean().optional(),
-  researchParticipationConsent: z.boolean().optional(),
-  familyAccessPermissions: z.array(z.object({
-    relationship: z.string(),
-    accessLevel: z.enum(['full', 'emergency_only', 'limited']),
-  })).optional(),
-  privacySettings: z.object({
-    shareWithFamilyMembers: z.boolean(),
-    shareWithPrimaryCare: z.boolean(),
-    shareForResearch: z.boolean(),
-  }).optional(),
+  appointmentReminderTiming: z.number().int().min(1).max(168).optional(), // hours before, 1 hour to 1 week
+  appointmentReminders: z.boolean().optional(),
+  // Kinyarwanda can be chosen now; screens switch once approved translations exist (PA11).
+  language: z.enum(['en', 'rw']).optional(),
+  textSize: z.enum(['normal', 'large', 'larger']).optional(),
 });
 
 const addFamilyMemberSchema = z.object({
@@ -222,7 +212,7 @@ export class PatientService {
       .limit(1);
 
     if (!patientData[0]) {
-      throw new NotFoundError('Patient profile not found');
+      throw new NotFoundError('Patient profile');
     }
 
     return patientData[0];
@@ -242,7 +232,7 @@ export class PatientService {
       .limit(1);
 
     if (!patient[0]) {
-      throw new NotFoundError('Patient profile not found. Please create your profile first.');
+      throw new NotFoundError('Patient profile');
     }
 
     await db.insert(patientMedicalHistory).values({
@@ -287,6 +277,9 @@ export class PatientService {
         onsetDate: patientMedicalHistory.onsetDate,
         resolvedDate: patientMedicalHistory.resolvedDate,
         notes: patientMedicalHistory.notes,
+        source: patientMedicalHistory.source,
+        verificationStatus: patientMedicalHistory.verificationStatus,
+        verifiedAt: patientMedicalHistory.verifiedAt,
         createdAt: patientMedicalHistory.createdAt,
         updatedAt: patientMedicalHistory.updatedAt,
       })
@@ -308,7 +301,7 @@ export class PatientService {
       .limit(1);
 
     if (!patient[0]) {
-      throw new NotFoundError('Patient profile not found. Please create your profile first.');
+      throw new NotFoundError('Patient profile');
     }
 
     await db.insert(patientAllergies).values({
@@ -362,7 +355,7 @@ export class PatientService {
       .limit(1);
 
     if (!patient[0]) {
-      throw new NotFoundError('Patient profile not found. Please create your profile first.');
+      throw new NotFoundError('Patient profile');
     }
 
     await db.insert(patientMedications).values({
@@ -421,7 +414,7 @@ export class PatientService {
       .limit(1);
 
     if (!patient[0]) {
-      throw new NotFoundError('Patient profile not found');
+      throw new NotFoundError('Patient profile');
     }
 
     // Verify the medication belongs to this patient
@@ -440,96 +433,75 @@ export class PatientService {
 
     await db
       .update(patientMedications)
-      .set({ isActive })
+      // PA04: stopping a medicine keeps it in the history; an end date is set when there was none.
+      .set({
+        isActive,
+        endDate: isActive ? null : medication[0].endDate ?? new Date(),
+        verificationStatus: 'unverified',
+        verifiedBy: null,
+        verifiedAt: null,
+        updatedAt: new Date(),
+      })
       .where(eq(patientMedications.medicationId, medicationId));
 
     return { success: true, message: `Medication ${isActive ? 'activated' : 'deactivated'} successfully` };
   }
 
-  // Update patient preferences
+  // Update patient preferences (creates them, and the patient record, when missing)
   async updatePreferences(userId: string, data: z.infer<typeof updatePreferencesSchema>) {
     await this.validatePatientUser(userId);
+    const v = updatePreferencesSchema.parse(data);
+    const patientId = await this.ensurePatientId(userId);
 
-    const validatedData = updatePreferencesSchema.parse(data);
-
-    const patient = await db
-      .select({ patientId: patients.patientId })
-      .from(patients)
-      .where(eq(patients.userId, userId))
-      .limit(1);
-
-    if (!patient[0]) {
-      throw new NotFoundError('Patient profile not found. Please create your profile first.');
-    }
-
-    // Convert objects to JSON strings for storage
-    const updateData: any = { ...validatedData };
-    if (typeof updateData.appointmentReminderTiming === 'number') {
-      updateData.appointmentReminderTiming = updateData.appointmentReminderTiming.toString();
-    }
-    if (updateData.dataSharingConsent) {
-      updateData.dataSharingConsent = JSON.stringify(updateData.dataSharingConsent);
-    }
-    if (updateData.familyAccessPermissions) {
-      updateData.familyAccessPermissions = JSON.stringify(updateData.familyAccessPermissions);
-    }
-    if (updateData.privacySettings) {
-      updateData.privacySettings = JSON.stringify(updateData.privacySettings);
-    }
-
+    const values = {
+      preferredCommunicationMethod: v.preferredCommunicationMethod,
+      appointmentReminderTiming: v.appointmentReminderTiming === undefined ? undefined : String(v.appointmentReminderTiming),
+      appointmentReminders: v.appointmentReminders,
+      language: v.language,
+      textSize: v.textSize,
+      updatedAt: new Date(),
+    };
     await db
-      .update(patientPreferences)
-      .set({
-        ...updateData,
-        updatedAt: new Date(),
-      })
-      .where(eq(patientPreferences.patientId, patient[0].patientId));
+      .insert(patientPreferences)
+      .values({ patientId, ...values })
+      .onConflictDoUpdate({ target: patientPreferences.patientId, set: values });
 
-    return { success: true, message: 'Preferences updated successfully' };
+    return this.getPreferences(userId);
   }
 
-  // Get patient preferences
+  // Get patient preferences (defaults when none were saved yet)
   async getPreferences(userId: string) {
     await this.validatePatientUser(userId);
-
-    const patient = await db
-      .select({ patientId: patients.patientId })
-      .from(patients)
+    const [row] = await db
+      .select({
+        preferredCommunicationMethod: patientPreferences.preferredCommunicationMethod,
+        appointmentReminderTiming: patientPreferences.appointmentReminderTiming,
+        appointmentReminders: patientPreferences.appointmentReminders,
+        language: patientPreferences.language,
+        textSize: patientPreferences.textSize,
+        updatedAt: patientPreferences.updatedAt,
+      })
+      .from(patientPreferences)
+      .innerJoin(patients, eq(patients.patientId, patientPreferences.patientId))
       .where(eq(patients.userId, userId))
       .limit(1);
 
-    if (!patient[0]) {
-      throw new NotFoundError('Patient profile not found');
-    }
+    return {
+      preferredCommunicationMethod: row?.preferredCommunicationMethod ?? 'email',
+      appointmentReminderTiming: Number(row?.appointmentReminderTiming ?? 24),
+      appointmentReminders: row?.appointmentReminders ?? true,
+      language: row?.language ?? 'en',
+      textSize: row?.textSize ?? 'normal',
+      updatedAt: row?.updatedAt ?? null,
+    };
+  }
 
-    const preferences = await db
-      .select()
-      .from(patientPreferences)
-      .where(eq(patientPreferences.patientId, patient[0].patientId))
-      .limit(1);
-
-    if (!preferences[0]) {
-      return null;
-    }
-
-    // Parse JSON fields
-    const result = { ...preferences[0] };
-    try {
-      if (result.dataSharingConsent) {
-        result.dataSharingConsent = JSON.parse(result.dataSharingConsent as string);
-      }
-      if (result.familyAccessPermissions) {
-        result.familyAccessPermissions = JSON.parse(result.familyAccessPermissions as string);
-      }
-      if (result.privacySettings) {
-        result.privacySettings = JSON.parse(result.privacySettings as string);
-      }
-    } catch (error) {
-      // Handle JSON parsing errors gracefully
-      console.error('Error parsing JSON fields in preferences:', error);
-    }
-
-    return result;
+  // The patient record (and its default preferences), created on first use.
+  async ensurePatientId(userId: string): Promise<string> {
+    const [existing] = await db.select({ patientId: patients.patientId }).from(patients).where(eq(patients.userId, userId)).limit(1);
+    if (existing) return existing.patientId;
+    const created = await this.createOrUpdatePatientProfile(userId, {});
+    return created.patientId;
   }
 
   // Get complete patient medical summary
@@ -571,15 +543,10 @@ export class PatientService {
       .limit(1);
 
     if (!patient[0]) {
-      throw new NotFoundError('Patient profile not found');
+      throw new NotFoundError('Patient profile');
     }
 
-    const deleted = await db
-      .delete(patientMedicalHistory)
-      .where(and(
-        eq(patientMedicalHistory.historyId, historyId),
-        eq(patientMedicalHistory.patientId, patient[0].patientId)
-      ));
+    await this.deleteUnverified(patientMedicalHistory, patientMedicalHistory.historyId, patientMedicalHistory.patientId, historyId, patient[0].patientId, 'Medical history entry');
 
     return { success: true, message: 'Medical history entry deleted successfully' };
   }
@@ -600,8 +567,12 @@ export class PatientService {
         treatmentNotes: v.treatmentNotes,
         firstOccurrence: toDateOrNull(v.firstOccurrence),
         lastOccurrence: toDateOrNull(v.lastOccurrence),
-        // A change by the patient needs a fresh check by the doctor.
+        // A change by the patient needs a fresh check by a clinician.
         verifiedByDoctor: false,
+        verificationStatus: 'unverified',
+        verifiedBy: null,
+        verifiedAt: null,
+        updatedAt: new Date(),
       })
       .where(and(eq(patientAllergies.allergyId, allergyId), eq(patientAllergies.patientId, patientId)))
       .returning();
@@ -629,6 +600,11 @@ export class PatientService {
         isActive: v.isActive,
         startDate: toDateOrNull(v.startDate),
         endDate: toDateOrNull(v.endDate),
+        // A change by the patient needs a fresh check by a clinician.
+        verificationStatus: 'unverified',
+        verifiedBy: null,
+        verifiedAt: null,
+        updatedAt: new Date(),
       })
       .where(and(eq(patientMedications.medicationId, medicationId), eq(patientMedications.patientId, patientId)))
       .returning();
@@ -637,9 +613,30 @@ export class PatientService {
     return updated[0];
   }
 
+  // Patients may remove their own entries, but not ones a clinician has checked (PA10: verified
+  // clinical records are not silently changed). Those need a correction through the doctor.
+  private async deleteUnverified(
+    table: typeof patientMedicalHistory | typeof patientAllergies | typeof patientMedications,
+    idColumn: any,
+    patientColumn: any,
+    id: string,
+    patientId: string,
+    label: string,
+  ) {
+    const owned = and(eq(idColumn, id), eq(patientColumn, patientId));
+    const deleted = await db
+      .delete(table)
+      .where(and(owned, sql`${table.verificationStatus} <> 'verified'`))
+      .returning({ id: idColumn });
+    if (deleted.length) return;
+    const [exists] = await db.select({ id: idColumn }).from(table as any).where(owned).limit(1);
+    if (exists) throw new ValidationError(`A clinician has checked this ${label.toLowerCase()}. Ask your doctor to correct or remove it.`);
+    throw new NotFoundError(label);
+  }
+
   private async requirePatientId(userId: string): Promise<string> {
     const [patient] = await db.select({ patientId: patients.patientId }).from(patients).where(eq(patients.userId, userId)).limit(1);
-    if (!patient) throw new NotFoundError('Patient profile not found');
+    if (!patient) throw new NotFoundError('Patient profile');
     return patient.patientId;
   }
 
@@ -654,15 +651,10 @@ export class PatientService {
       .limit(1);
 
     if (!patient[0]) {
-      throw new NotFoundError('Patient profile not found');
+      throw new NotFoundError('Patient profile');
     }
 
-    await db
-      .delete(patientAllergies)
-      .where(and(
-        eq(patientAllergies.allergyId, allergyId),
-        eq(patientAllergies.patientId, patient[0].patientId)
-      ));
+    await this.deleteUnverified(patientAllergies, patientAllergies.allergyId, patientAllergies.patientId, allergyId, patient[0].patientId, 'Allergy');
 
     return { success: true, message: 'Allergy deleted successfully' };
   }
@@ -678,15 +670,10 @@ export class PatientService {
       .limit(1);
 
     if (!patient[0]) {
-      throw new NotFoundError('Patient profile not found');
+      throw new NotFoundError('Patient profile');
     }
 
-    await db
-      .delete(patientMedications)
-      .where(and(
-        eq(patientMedications.medicationId, medicationId),
-        eq(patientMedications.patientId, patient[0].patientId)
-      ));
+    await this.deleteUnverified(patientMedications, patientMedications.medicationId, patientMedications.patientId, medicationId, patient[0].patientId, 'Medication');
 
     return { success: true, message: 'Medication deleted successfully' };
   }

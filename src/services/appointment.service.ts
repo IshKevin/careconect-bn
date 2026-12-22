@@ -1,7 +1,10 @@
 import { eq, and, like, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../config/database';
-import { users, userProfiles, doctors, appointments } from '../db/schemas';
+import { users, userProfiles, doctors, appointments, doctorAvailability } from '../db/schemas';
+import { appointmentStart, notifyAppointmentChange } from './appointment-notify.service';
+import { getSettings } from './settings.service';
+import { isUniqueViolation } from '../utils/errors';
 import {
   AppointmentFilters,
   UpdateAppointment,
@@ -15,7 +18,17 @@ import {
 } from '../db/schemas/appointments';
 import { NotFoundError, ConflictError, ValidationError, AuthorizationError } from '../utils/errors';
 import { v4 as uuidv4 } from 'uuid';
-import { hasCareRelationship } from './access.service';
+import { AccessRequester, canActForPatient, hasCareRelationship } from './access.service';
+
+// A clash on the active-slot unique index (two bookings at the same moment) becomes a 409.
+const insertOrConflict = async <T>(query: PromiseLike<T>, message = 'Time slot is not available'): Promise<T> => {
+  try {
+    return await query;
+  } catch (error) {
+    if (isUniqueViolation(error)) throw new ConflictError(message);
+    throw error;
+  }
+};
 
 export class AppointmentService {
   // Book an appointment for a patient under the authenticated doctor's own profile.
@@ -76,15 +89,15 @@ export class AppointmentService {
       throw new NotFoundError('Active doctor');
     }
 
-    // Check if time slot is available
-    const isAvailable = await this.checkTimeSlotAvailability(doctorId, scheduledDate, scheduledTime);
-    if (!isAvailable) {
+    // PC02: the time must be one of the doctor's open slots (working hours, not booked, not past).
+    const openSlots = await this.getAvailableTimeSlots(doctorId, scheduledDate);
+    if (!openSlots.includes(scheduledTime)) {
       throw new ConflictError('Time slot is not available');
     }
 
-    // Create appointment
+    // Create appointment. The unique index on active slots stops two simultaneous bookings.
     const appointmentId = uuidv4();
-    await db.insert(appointments).values({
+    await insertOrConflict(db.insert(appointments).values({
       appointmentId,
       patientId,
       doctorId,
@@ -95,8 +108,9 @@ export class AppointmentService {
       consultationFee: doctor[0].doctors.consultationFee,
       createdAt: new Date(),
       updatedAt: new Date(),
-    });
+    }));
 
+    void notifyAppointmentChange(appointmentId, 'appointment-confirmed');
     return this.getAppointment(appointmentId);
   }
 
@@ -118,9 +132,35 @@ export class AppointmentService {
     return !existingAppointment[0];
   }
 
-  // Get available time slots for a doctor on a specific date
+  // Open slots for a doctor on a date (Kigali time). Uses the doctor's weekly availability; a doctor
+  // who has never set any availability gets the default 09:00-17:00 in 30-minute slots.
+  // Booked slots, and slots that have already started, are left out.
   async getAvailableTimeSlots(doctorId: string, date: string): Promise<string[]> {
-    // Get all booked slots for the date
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
+    const dayOfWeek = new Date(`${date}T12:00:00Z`).getUTCDay();
+
+    const periods = await db
+      .select({
+        dayOfWeek: doctorAvailability.dayOfWeek,
+        startTime: doctorAvailability.startTime,
+        endTime: doctorAvailability.endTime,
+        slotDuration: doctorAvailability.slotDuration,
+        isActive: doctorAvailability.isActive,
+      })
+      .from(doctorAvailability)
+      .where(eq(doctorAvailability.doctorId, doctorId));
+
+    const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+    const toTime = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}:00`;
+    const allSlots = new Set<string>();
+    const todays = periods.length
+      ? periods.filter((p) => p.isActive && p.dayOfWeek === dayOfWeek)
+      : [{ startTime: '09:00:00', endTime: '17:00:00', slotDuration: 30 }];
+    for (const period of todays) {
+      const end = toMinutes(period.endTime);
+      for (let m = toMinutes(period.startTime); m + period.slotDuration <= end; m += period.slotDuration) allSlots.add(toTime(m));
+    }
+
     const bookedSlots = await db
       .select({ scheduledTime: appointments.scheduledTime })
       .from(appointments)
@@ -131,17 +171,11 @@ export class AppointmentService {
           sql`${appointments.appointmentStatus} NOT IN ('cancelled', 'no_show')`
         )
       );
-
-    // Generate time slots (9 AM to 5 PM, 30-minute intervals)
-    const allSlots = [];
-    for (let hour = 9; hour < 17; hour++) {
-      allSlots.push(`${hour.toString().padStart(2, '0')}:00:00`);
-      allSlots.push(`${hour.toString().padStart(2, '0')}:30:00`);
-    }
-
-    // Filter out booked slots
-    const bookedTimes = bookedSlots.map(slot => slot.scheduledTime);
-    return allSlots.filter(slot => !bookedTimes.includes(slot));
+    const booked = new Set(bookedSlots.map((slot) => slot.scheduledTime));
+    const now = Date.now();
+    return [...allSlots]
+      .filter((slot) => !booked.has(slot) && appointmentStart(date, slot).getTime() > now)
+      .sort();
   }
 
   // List appointments with filters
@@ -413,6 +447,7 @@ export class AppointmentService {
       .set({ appointmentStatus: data.appointmentStatus, updatedAt: new Date() })
       .where(eq(appointments.appointmentId, appointmentId));
 
+    if (data.appointmentStatus === 'cancelled') void notifyAppointmentChange(appointmentId, 'appointment-cancelled');
     return this.getAppointment(appointmentId);
   }
 
@@ -435,17 +470,26 @@ export class AppointmentService {
       }
     }
 
-    await db
-      .update(appointments)
-      .set({
-        scheduledDate: data.scheduledDate,
-        scheduledTime: data.scheduledTime,
-        appointmentStatus: 'rescheduled',
-        updatedAt: new Date(),
-      })
-      .where(eq(appointments.appointmentId, appointmentId));
-
+    await this.moveAppointment(appointmentId, data, hasChangedSlot);
     return this.getAppointment(appointmentId);
+  }
+
+  // Moves an appointment; the reminder is sent again for the new time, and the patient is told.
+  private async moveAppointment(appointmentId: string, data: RescheduleAppointmentRequest, changed: boolean) {
+    await insertOrConflict(
+      db
+        .update(appointments)
+        .set({
+          scheduledDate: data.scheduledDate,
+          scheduledTime: data.scheduledTime,
+          appointmentStatus: 'rescheduled',
+          ...(changed ? { reminderSentAt: null } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(appointments.appointmentId, appointmentId)),
+      'New time slot is not available',
+    );
+    if (changed) void notifyAppointmentChange(appointmentId, 'appointment-rescheduled');
   }
 
   private async getDoctorOwnedAppointment(appointmentId: string, userId: string) {
@@ -473,62 +517,54 @@ export class AppointmentService {
     return appointment;
   }
 
-  // Reschedule appointment
-  async rescheduleAppointment(appointmentId: string, data: RescheduleAppointmentRequest): Promise<AppointmentWithDetails> {
-    const appointment = await db
-      .select()
-      .from(appointments)
-      .where(eq(appointments.appointmentId, appointmentId))
-      .limit(1);
-
-    if (!appointment[0]) {
+  // PC03: a patient (or a sponsor acting for them) changes their own appointment, within the
+  // facility policy: only active appointments, and not within patientChangeCutoffHours of the start.
+  private async getChangeableAppointment(actor: AccessRequester, appointmentId: string) {
+    const [appointment] = await db.select().from(appointments).where(eq(appointments.appointmentId, appointmentId)).limit(1);
+    if (!appointment) throw new NotFoundError('Appointment');
+    if (!(await canActForPatient(actor, appointment.patientId))) {
+      // Same answer as a missing appointment, so IDs of other people's appointments are not confirmed.
       throw new NotFoundError('Appointment');
     }
+    if (!['scheduled', 'confirmed', 'rescheduled'].includes(appointment.appointmentStatus)) {
+      throw new ValidationError(`This appointment is ${appointment.appointmentStatus.replace('_', ' ')} and can no longer be changed`);
+    }
+    const { patientChangeCutoffHours } = await getSettings();
+    const startsInMs = appointmentStart(appointment.scheduledDate, appointment.scheduledTime).getTime() - Date.now();
+    if (startsInMs < patientChangeCutoffHours * 3_600_000) {
+      throw new ValidationError(
+        patientChangeCutoffHours > 0
+          ? `Appointments can only be changed up to ${patientChangeCutoffHours} hour(s) before they start. Please contact the doctor or facility.`
+          : 'This appointment has already started',
+      );
+    }
+    return appointment;
+  }
 
-    // Check new time slot availability
-    const isAvailable = await this.checkTimeSlotAvailability(
-      appointment[0].doctorId, 
-      data.scheduledDate, 
-      data.scheduledTime
-    );
-    
-    if (!isAvailable) {
+  async rescheduleAppointment(actor: AccessRequester, appointmentId: string, data: RescheduleAppointmentRequest): Promise<AppointmentWithDetails> {
+    const appointment = await this.getChangeableAppointment(actor, appointmentId);
+    const changed = appointment.scheduledDate !== data.scheduledDate || appointment.scheduledTime !== data.scheduledTime;
+    if (!changed) throw new ValidationError('Choose a different date or time');
+
+    const openSlots = await this.getAvailableTimeSlots(appointment.doctorId, data.scheduledDate);
+    if (!openSlots.includes(data.scheduledTime)) {
       throw new ConflictError('New time slot is not available');
     }
 
-    await db
-      .update(appointments)
-      .set({
-        scheduledDate: data.scheduledDate,
-        scheduledTime: data.scheduledTime,
-        appointmentStatus: 'rescheduled',
-        updatedAt: new Date(),
-      })
-      .where(eq(appointments.appointmentId, appointmentId));
-
+    await this.moveAppointment(appointmentId, data, true);
     return this.getAppointment(appointmentId);
   }
 
-  // Cancel appointment
-  async cancelAppointment(appointmentId: string): Promise<AppointmentWithDetails> {
-    const appointment = await db
-      .select()
-      .from(appointments)
-      .where(eq(appointments.appointmentId, appointmentId))
-      .limit(1);
-
-    if (!appointment[0]) {
-      throw new NotFoundError('Appointment');
-    }
-
-    await db
+  async cancelAppointment(actor: AccessRequester, appointmentId: string): Promise<AppointmentWithDetails> {
+    await this.getChangeableAppointment(actor, appointmentId);
+    const [updated] = await db
       .update(appointments)
-      .set({
-        appointmentStatus: 'cancelled',
-        updatedAt: new Date(),
-      })
-      .where(eq(appointments.appointmentId, appointmentId));
+      .set({ appointmentStatus: 'cancelled', updatedAt: new Date() })
+      .where(and(eq(appointments.appointmentId, appointmentId), sql`${appointments.appointmentStatus} IN ('scheduled', 'confirmed', 'rescheduled')`))
+      .returning({ id: appointments.appointmentId });
+    if (!updated) throw new ConflictError('This appointment changed meanwhile. Please reload it.');
 
+    void notifyAppointmentChange(appointmentId, 'appointment-cancelled');
     return this.getAppointment(appointmentId);
   }
 

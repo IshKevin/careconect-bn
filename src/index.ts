@@ -5,6 +5,7 @@ import { testConnection, closeConnection } from './config/database';
 import { logger } from './config/logger';
 import { attachVideoSignaling } from './realtime/video-signaling';
 import { runReconciliation } from './services/reconciliation.service';
+import { startReminderWorker } from './services/appointment-notify.service';
 
 // Server startup function
 const startServer = async (): Promise<void> => {
@@ -49,6 +50,9 @@ const startServer = async (): Promise<void> => {
         runReconciliation('schedule').catch((error) => logger.error('Scheduled reconciliation failed', error));
       }, everyMs).unref();
     }
+
+    // PC04: appointment reminders (off when REMINDER_INTERVAL_MINUTES=0).
+    startReminderWorker(config.reminders.intervalMinutes);
 
     // Graceful shutdown handlers
     const gracefulShutdown = async (signal: string): Promise<void> => {

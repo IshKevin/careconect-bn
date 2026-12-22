@@ -98,7 +98,7 @@ export class PatientController {
       }
       const validatedData = updatePreferencesSchema.parse(req.body);
       const result = await this.patientService.updatePreferences(userId, validatedData);
-      res.status(200).json(result);
+      res.status(200).json({ success: true, data: result });
     } catch (error) {
       next(error);
     }
@@ -485,7 +485,7 @@ export class PatientController {
       const validatedData = updatePreferencesSchema.parse(req.body);
 
       const result = await this.patientService.updatePreferences(userId, validatedData);
-      res.status(200).json(result);
+      res.status(200).json({ success: true, data: result });
     } catch (error) {
       if (error instanceof Error && error.name === 'ZodError') {
         next(new ValidationError('Invalid preferences data', error));

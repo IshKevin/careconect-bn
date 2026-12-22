@@ -20,12 +20,16 @@ import sponsorRouter from './sponsor.router';
 import providerRouter from './provider.router';
 import refundRouter from './refund.router';
 import facilityRouter from './facility.router';
+import patientHealthRouter, { emergencyContactPublicRouter } from './patient-health.router';
+import { authRateLimit } from '../middleware/rateLimit';
 
 const router = Router();
 
 router.use(`/api/${config.apiVersion}/auth`, authRouter);
 router.use(`/api/${config.apiVersion}/users`, userRouter);
 router.use(`/api/${config.apiVersion}/patient`, patientRouter);
+router.use(`/api/${config.apiVersion}/patient`, patientHealthRouter);
+router.use(`/api/${config.apiVersion}/emergency-contacts`, authRateLimit, emergencyContactPublicRouter);
 router.use(`/api/${config.apiVersion}/public`, publicRouter);
 router.use(`/api/${config.apiVersion}/doctors`, doctorRouter);
 router.use(`/api/${config.apiVersion}/appointments`, appointmentRouter);

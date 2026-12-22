@@ -9,6 +9,8 @@ import { logger } from '../config/logger';
 // - allowSelfSignup: false closes POST /auth/register (admins can still create accounts).
 // - emailNotifications: false stops appointment confirmations and payment receipts.
 //   Security emails (password reset, email verification) are always sent.
+// - patientChangeCutoffHours: patients (and sponsors) cannot cancel or move an appointment that
+//   starts within this many hours (PC03 facility policy); the doctor can still change it.
 // - maintenanceMode + maintenanceMessage: the web app shows the message, and the API refuses
 //   changes (POST, PUT, PATCH, DELETE) from everyone except admins. Reading and signing in still work.
 
@@ -18,6 +20,7 @@ export const settingsSchema = z.object({
   emailNotifications: z.boolean(),
   maintenanceMode: z.boolean(),
   maintenanceMessage: z.string().trim().max(300, 'Keep the message under 300 characters'),
+  patientChangeCutoffHours: z.number().int().min(0, 'Use 0 or more hours').max(72, 'Use at most 72 hours'),
 });
 
 export type SystemSettings = z.infer<typeof settingsSchema>;
@@ -28,6 +31,7 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   emailNotifications: true,
   maintenanceMode: false,
   maintenanceMessage: 'IsanoMed is undergoing maintenance. You can still view your information; changes are paused for a short while.',
+  patientChangeCutoffHours: 2,
 };
 
 export interface SettingsView extends SystemSettings {
@@ -78,6 +82,7 @@ export const updateSettings = async (input: unknown, adminUserId: string): Promi
 /** Settings anyone may see (no admin details). */
 export const publicSettings = (s: SettingsView) => ({
   supportEmail: s.supportEmail,
+  patientChangeCutoffHours: s.patientChangeCutoffHours,
   allowSelfSignup: s.allowSelfSignup,
   maintenance: { enabled: s.maintenanceMode, message: s.maintenanceMode ? s.maintenanceMessage : null },
 });

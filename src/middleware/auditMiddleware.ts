@@ -21,11 +21,14 @@ const auditRequest = (options: { includeReads: boolean }): RequestHandler => (re
     details: {
       actorRole: req.user?.userType,
       target: targetOf(req),
+      subjectUserId: subjectOf(req),
       requestId: (req as Request).requestId,
     },
   }).then((logId) => {
     res.once('finish', () => {
-      finishAuditEvent(logId, res.statusCode).catch((error: unknown) => {
+      // A handler that learns whose record it was (a consultation by its ID) sets res.locals.auditSubjectUserId.
+      const lateSubject = typeof res.locals.auditSubjectUserId === 'string' ? res.locals.auditSubjectUserId : undefined;
+      finishAuditEvent(logId, res.statusCode, lateSubject ? { subjectUserId: lateSubject } : undefined).catch((error: unknown) => {
         logger.error('Failed to finalize audit event', {
           logId,
           error: error instanceof Error ? error.message : String(error),
@@ -40,6 +43,15 @@ const auditRequest = (options: { includeReads: boolean }): RequestHandler => (re
 const targetOf = (req: Request): Record<string, string> | undefined => {
   const entries = Object.entries(req.params ?? {}).filter(([, value]) => typeof value === 'string' && value.length > 0);
   return entries.length ? Object.fromEntries(entries) : undefined;
+};
+
+// PA07: the patient whose record the request is about, so they can see who accessed it.
+// Patient routes name the patient as :userId; consultation history names them as :patientId.
+const subjectOf = (req: Request): string | undefined => {
+  const base = req.baseUrl ?? '';
+  if (base.endsWith('/patient') && typeof req.params?.userId === 'string') return req.params.userId;
+  if (base.endsWith('/consultation') && typeof req.params?.patientId === 'string') return req.params.patientId;
+  return undefined;
 };
 
 /** Audits changes (POST, PUT, PATCH, DELETE). */

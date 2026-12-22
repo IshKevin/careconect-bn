@@ -288,7 +288,14 @@ export class DoctorController {
   async searchActiveDoctors(req: Request, res: Response): Promise<Response> {
     const startTime = Date.now();
     try {
-      const filters = doctorFiltersSchema.pick({ specialty: true, search: true, page: true, limit: true }).parse(req.query);
+      const filters = doctorFiltersSchema
+        .pick({ specialty: true, search: true, page: true, limit: true })
+        .extend({
+          search: z.string().trim().max(100).optional(),
+          facilityId: z.string().uuid().optional(),
+          availableOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD').optional(),
+        })
+        .parse(req.query);
       const result = await this.doctorService.searchActiveDoctors(filters);
       return res
         .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)

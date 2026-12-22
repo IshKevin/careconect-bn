@@ -15,6 +15,17 @@ const isStaff = (userType: string) => userType === 'admin' || userType === 'supe
 
 const consultationService = new ConsultationService();
 
+// PC07: patients and sponsors see the doctor's final notes, not the working (interim) notes a doctor
+// keeps during a consultation.
+const forViewer = <T>(userType: string, value: T): T => {
+    if (userType !== 'patient' && userType !== 'sponsor') return value;
+    const strip = (item: any) => (item && typeof item === 'object' ? { ...item, interimNotes: undefined } : item);
+    const v: any = value;
+    if (Array.isArray(v)) return v.map(strip) as T;
+    if (v && Array.isArray(v.consultations)) return { ...v, consultations: v.consultations.map(strip) };
+    return strip(v);
+};
+
 export const createConsultation = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const data = createConsultationSchema.parse(req.body);
@@ -45,7 +56,7 @@ export const listConsultations = async (req: Request, res: Response, next: NextF
             filters.doctorId = doctorId;
         }
         const consultations = await consultationService.listConsultations(filters);
-        res.json(consultations);
+        res.json(forViewer(user.userType, consultations));
     } catch (err) {
         next(err);
     }
@@ -54,8 +65,9 @@ export const listConsultations = async (req: Request, res: Response, next: NextF
 export const getConsultation = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const consultation = await consultationService.getConsultation(req.params.consultation_id);
+        res.locals.auditSubjectUserId = consultation.patientId;
         await assertCanViewConsultation(req.user!, consultation);
-        res.json(consultation);
+        res.json(forViewer(req.user!.userType, consultation));
     } catch (err) {
         next(err);
     }
@@ -90,7 +102,7 @@ export const getPatientConsultationHistory = async (req: Request, res: Response,
             limit: req.query.limit ? Number(req.query.limit) : 10,
             includeNotes: req.query.includeNotes === 'true'
         });
-        res.json(history);
+        res.json(forViewer(req.user!.userType, history));
     } catch (err) {
         next(err);
     }
@@ -119,6 +131,7 @@ export const getDoctorConsultations = async (req: Request, res: Response, next: 
 export const getConsultationSummary = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const consultation = await consultationService.getConsultation(req.params.consultation_id);
+        res.locals.auditSubjectUserId = consultation.patientId;
         await assertCanViewConsultation(req.user!, consultation);
         const summary = await consultationService.getConsultationSummary(req.params.consultation_id);
         res.json(summary);

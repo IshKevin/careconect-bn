@@ -1,4 +1,5 @@
 import { eq, and, like, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../config/database';
 import { users, userProfiles, doctors, appointments, consultations } from '../db/schemas';
 import {
@@ -19,6 +20,8 @@ const resolveDoctorId = async (userId: string): Promise<string> => {
   return doctor.doctorId;
 };
 import { v4 as uuidv4 } from 'uuid';
+
+const doctorProfiles = alias(userProfiles, 'doctor_profiles');
 
 export class ConsultationService {
   // Create consultation (doctor only after appointment)
@@ -115,12 +118,15 @@ export class ConsultationService {
         // Doctor info
         doctorSpecialty: doctors.specialty,
         doctorConsultationFee: doctors.consultationFee,
+        doctorFirstName: doctorProfiles.firstName,
+        doctorLastName: doctorProfiles.lastName,
       })
       .from(consultations)
       .leftJoin(appointments, eq(consultations.appointmentId, appointments.appointmentId))
       .leftJoin(users, eq(consultations.patientId, users.userId))
       .leftJoin(userProfiles, eq(users.userId, userProfiles.userId))
-      .leftJoin(doctors, eq(consultations.doctorId, doctors.doctorId));
+      .leftJoin(doctors, eq(consultations.doctorId, doctors.doctorId))
+      .leftJoin(doctorProfiles, eq(doctorProfiles.userId, doctors.userId));
 
     // Build conditions
     const conditions: any[] = [];
@@ -198,7 +204,9 @@ export class ConsultationService {
           consultationFee: consultation.doctorConsultationFee,
           user: {
             email: '',
-            profile: undefined,
+            profile: consultation.doctorFirstName
+              ? { firstName: consultation.doctorFirstName, lastName: consultation.doctorLastName }
+              : undefined,
           },
         },
       })),

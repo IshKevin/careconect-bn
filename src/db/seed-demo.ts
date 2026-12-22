@@ -1,9 +1,10 @@
+import { grantAllForDemo } from '../services/consent.service';
 import { randomUUID } from 'crypto';
 import * as bcrypt from 'bcrypt';
 import { and, eq, inArray, ne } from 'drizzle-orm';
 import { db } from '../config/database';
 import { config } from '../config/env';
-import { appointments, consultations, doctorAvailability, doctors, facilities, facilityMemberships, invoices, organizations, patients, sponsorLinks, userProfiles, users } from '../db/schemas';
+import { appointments, carePlans, carePlanVersions, consultations, doctorAvailability, doctors, facilities, facilityMemberships, invoices, organizations, patientMeasurements, patients, sponsorLinks, userProfiles, users } from '../db/schemas';
 import { DEMO_ACCOUNTS, DEMO_PASSWORD } from './demo-accounts';
 
 // Demo accounts for showing the app: an admin, two doctors, a patient and a sponsor, with sample data
@@ -128,6 +129,9 @@ const create = async (): Promise<void> => {
     await db.insert(sponsorLinks).values({ sponsorUserId, patientUserId, relationship: 'sibling', status: 'active', approvedAt: new Date() });
   }
 
+  // Demo patient: agreed to every consent purpose, so video calls and the rest can be tried.
+  await grantAllForDemo(patientUserId);
+
   // Sample history only on the first run, so repeated runs do not pile up appointments.
   const [anyAppointment] = await db.select({ id: appointments.appointmentId }).from(appointments).where(eq(appointments.patientId, patientUserId)).limit(1);
   if (!anyAppointment) {
@@ -155,6 +159,23 @@ const create = async (): Promise<void> => {
       totalAmount: '5000.00',
       invoiceStatus: 'pending',
     });
+
+    const [plan] = await db
+      .insert(carePlans)
+      .values({ patientUserId, doctorId, title: 'Demo: blood pressure follow-up', currentVersion: 1 })
+      .returning();
+    await db.insert(carePlanVersions).values({
+      planId: plan.planId,
+      version: 1,
+      goals: ['Check blood pressure twice a week', 'Walk 30 minutes on most days'],
+      instructions: 'Demo care plan. Record your blood pressure in IsanoMed and bring questions to your next appointment.',
+      reviewDate: kigaliDate(30),
+      approvedBy: doctorUserId,
+    });
+    await db.insert(patientMeasurements).values([
+      { patientUserId, type: 'blood_pressure', value: '128', value2: '82', unit: 'mmHg', flag: 'normal', measuredAt: new Date(Date.now() - 2 * 86_400_000), source: 'patient', recordedBy: patientUserId },
+      { patientUserId, type: 'blood_pressure', value: '142', value2: '91', unit: 'mmHg', flag: 'high', measuredAt: new Date(Date.now() - 86_400_000), source: 'patient', recordedBy: patientUserId },
+    ]);
 
     await db.insert(appointments).values({
       patientId: patientUserId,

@@ -41,6 +41,8 @@ const envSchema = z.object({
   PESAPAL_REFUNDS_ENABLED: z.enum(['true', 'false']).default('false'),
   DEMO_PAYMENTS_ENABLED: z.enum(['true', 'false']).default('false'),
   RECONCILIATION_INTERVAL_HOURS: z.coerce.number().min(0).default(24),
+  // PC04: how often due appointment reminders are checked (0 turns reminders off).
+  REMINDER_INTERVAL_MINUTES: z.coerce.number().min(0).default(10),
 
   // Resend (https://resend.com)
   RESEND_API_KEY: z.string().optional(),
@@ -125,6 +127,9 @@ export const config = {
 
   reconciliation: {
     intervalHours: envVars.RECONCILIATION_INTERVAL_HOURS,
+  },
+  reminders: {
+    intervalMinutes: envVars.REMINDER_INTERVAL_MINUTES,
   },
   pesapal: {
     environment: envVars.PESAPAL_ENVIRONMENT,

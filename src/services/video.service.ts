@@ -1,3 +1,4 @@
+import { ConsentRequiredError, hasConsent } from './consent.service';
 import { createHmac } from 'crypto';
 import { eq, inArray } from 'drizzle-orm';
 import * as jwt from 'jsonwebtoken';
@@ -81,8 +82,18 @@ export class VideoService {
       throw new AuthorizationError('Only the patient and doctor on this appointment can join');
     }
 
-    if (['cancelled', 'rescheduled', 'no_show'].includes(row.status)) {
+    if (['cancelled', 'no_show'].includes(row.status)) {
       throw new ValidationError('This appointment is no longer active');
+    }
+
+    // PA06: a video consultation needs the patient's agreement (recorded in patient_consents).
+    if (!(await hasConsent(row.patientId, 'telemedicine'))) {
+      throw new ConsentRequiredError(
+        'telemedicine',
+        isPatient
+          ? 'Please agree to video consultations before joining the call.'
+          : 'The patient has not agreed to video consultations yet. They are asked when they open the call.',
+      );
     }
 
     const nowMs = Date.now();

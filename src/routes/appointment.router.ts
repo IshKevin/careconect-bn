@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { AppointmentController } from '../controllers/appointment.controller';
 import { requireAuth, requireAdmin } from '../middleware/authMiddleware';
 import { requireRole } from '../middleware/roleMiddleware';
+import { auditActivity } from '../middleware/auditMiddleware';
 
 const router = Router();
 const appointmentController = new AppointmentController();
@@ -9,8 +10,8 @@ const appointmentController = new AppointmentController();
 // Patient endpoints
 router.post('/book', requireAuth, requireRole(['patient', 'sponsor']), appointmentController.bookAppointment.bind(appointmentController));
 router.get('/my-appointments', requireAuth, requireRole(['patient']), appointmentController.getMyAppointments.bind(appointmentController));
-router.put('/:appointmentId/reschedule', requireAuth, requireRole(['patient']), appointmentController.rescheduleAppointment.bind(appointmentController));
-router.put('/:appointmentId/cancel', requireAuth, requireRole(['patient']), appointmentController.cancelAppointment.bind(appointmentController));
+router.put('/:appointmentId/reschedule', requireAuth, requireRole(['patient', 'sponsor']), auditActivity, appointmentController.rescheduleAppointment.bind(appointmentController));
+router.put('/:appointmentId/cancel', requireAuth, requireRole(['patient', 'sponsor']), auditActivity, appointmentController.cancelAppointment.bind(appointmentController));
 
 // Doctor endpoints  
 router.post('/doctor-book', requireAuth, requireRole(['doctor']), appointmentController.bookAppointmentForDoctor.bind(appointmentController));

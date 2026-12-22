@@ -320,7 +320,7 @@ export class AppointmentController {
     try {
       const { appointmentId } = req.params;
       const data = rescheduleAppointmentSchema.parse(req.body);
-      const updated = await this.appointmentService.rescheduleAppointment(appointmentId, data);
+      const updated = await this.appointmentService.rescheduleAppointment(req.user!, appointmentId, data);
       return res
         .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
         .status(200)
@@ -356,7 +356,7 @@ export class AppointmentController {
     const startTime = Date.now();
     try {
       const { appointmentId } = req.params;
-      const updated = await this.appointmentService.cancelAppointment(appointmentId);
+      const updated = await this.appointmentService.cancelAppointment(req.user!, appointmentId);
       return res
         .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
         .status(200)
