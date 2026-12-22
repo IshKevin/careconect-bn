@@ -2,25 +2,29 @@ import { and, desc, eq, lt } from 'drizzle-orm';
 import { db } from '../config/database';
 import { patientMeasurements } from '../db/schemas';
 import { NotFoundError, ValidationError } from '../utils/errors';
+import { logger } from '../config/logger';
+import { evaluate, type Evaluation } from './rules-engine.service';
+import { patientProfile, raiseSignal, type PatientProfile } from './emergency.service';
+import { getSettings } from './settings.service';
 
 // PB04/PB05: manual measurements.
 //
-// CLINICAL REVIEW NEEDED before release: the limits and flag thresholds below are general adult
-// screening values chosen by engineering. A clinician must approve (or replace) them, and they
-// are not suitable for children or pregnancy. Two kinds of limit:
+// CLINICAL REVIEW NEEDED before release: the limits and low/high thresholds below are general
+// adult screening values chosen by engineering. A clinician must approve (or replace) them.
 //  - hardMin/hardMax: physically implausible values; the request is refused (typing errors).
-//  - flags: plausible values that are outside the usual range are saved and marked
-//    low/high, or urgent when the patient should seek care now.
+//  - low/high: plausible values outside the usual adult range, saved and marked.
+//  - urgent: decided by the versioned vital-sign rule set in isanomed-clinical (EM05), not here.
+// Adult ranges are not applied to children: their readings are saved as 'unassessed' until
+// approved child rules exist (EM03).
 
-export type MeasurementFlag = 'normal' | 'low' | 'high' | 'urgent';
+export type MeasurementFlag = 'normal' | 'low' | 'high' | 'urgent' | 'unassessed';
+const ADULT_BANDS = ['18-39', '40-64', '65+', 'unknown'];
 
 interface Range {
   hardMin: number;
   hardMax: number;
-  urgentBelow?: number;
   lowBelow?: number;
   highAbove?: number;
-  urgentAbove?: number;
 }
 
 interface MeasurementType {
@@ -38,34 +42,34 @@ export const MEASUREMENT_TYPES: Record<string, MeasurementType> = {
   blood_pressure: {
     label: 'Blood pressure',
     units: ['mmHg'],
-    range: { hardMin: 50, hardMax: 260, urgentBelow: 80, lowBelow: 90, highAbove: 139, urgentAbove: 179 },
-    second: { label: 'Diastolic', range: { hardMin: 30, hardMax: 160, lowBelow: 60, highAbove: 89, urgentAbove: 119 } },
+    range: { hardMin: 50, hardMax: 260, lowBelow: 90, highAbove: 139 },
+    second: { label: 'Diastolic', range: { hardMin: 30, hardMax: 160, lowBelow: 60, highAbove: 89 } },
   },
   heart_rate: {
     label: 'Heart rate',
     units: ['bpm'],
-    range: { hardMin: 20, hardMax: 250, urgentBelow: 40, lowBelow: 50, highAbove: 100, urgentAbove: 130 },
+    range: { hardMin: 20, hardMax: 250, lowBelow: 50, highAbove: 100 },
   },
   temperature: {
     label: 'Temperature',
     units: ['°C'],
-    range: { hardMin: 30, hardMax: 45, urgentBelow: 35, lowBelow: 36, highAbove: 37.9, urgentAbove: 39.9 },
+    range: { hardMin: 30, hardMax: 45, lowBelow: 36, highAbove: 37.9 },
   },
   oxygen_saturation: {
     label: 'Oxygen saturation',
     units: ['%'],
-    range: { hardMin: 50, hardMax: 100, urgentBelow: 92, lowBelow: 95 },
+    range: { hardMin: 50, hardMax: 100, lowBelow: 95 },
   },
   blood_glucose: {
     label: 'Blood glucose',
     units: ['mmol/L', 'mg/dL'],
     toCanonical: { 'mg/dL': (v) => v / 18 },
-    range: { hardMin: 1, hardMax: 40, urgentBelow: 3, lowBelow: 4, highAbove: 10, urgentAbove: 16.7 },
+    range: { hardMin: 1, hardMax: 40, lowBelow: 4, highAbove: 10 },
   },
   respiratory_rate: {
     label: 'Breathing rate',
     units: ['breaths/min'],
-    range: { hardMin: 4, hardMax: 70, urgentBelow: 8, lowBelow: 12, highAbove: 20, urgentAbove: 29 },
+    range: { hardMin: 4, hardMax: 70, lowBelow: 12, highAbove: 20 },
   },
   weight: { label: 'Weight', units: ['kg'], range: { hardMin: 1, hardMax: 400 } },
   height: { label: 'Height', units: ['cm'], range: { hardMin: 30, hardMax: 250 } },
@@ -73,12 +77,10 @@ export const MEASUREMENT_TYPES: Record<string, MeasurementType> = {
 
 export const MEASUREMENT_TYPE_KEYS = Object.keys(MEASUREMENT_TYPES);
 
-const rank: Record<MeasurementFlag, number> = { normal: 0, low: 1, high: 1, urgent: 2 };
+const rank: Record<MeasurementFlag, number> = { unassessed: 0, normal: 0, low: 1, high: 1, urgent: 2 };
 const worse = (a: MeasurementFlag, b: MeasurementFlag) => (rank[b] > rank[a] ? b : a);
 
 const flagFor = (value: number, range: Range): MeasurementFlag => {
-  if (range.urgentBelow !== undefined && value < range.urgentBelow) return 'urgent';
-  if (range.urgentAbove !== undefined && value > range.urgentAbove) return 'urgent';
   if (range.lowBelow !== undefined && value < range.lowBelow) return 'low';
   if (range.highAbove !== undefined && value > range.highAbove) return 'high';
   return 'normal';
@@ -100,7 +102,10 @@ export interface MeasurementInput {
 }
 
 /** Validates a reading and works out its flag. Exported for unit tests. */
-export const assessMeasurement = (input: MeasurementInput): { flag: MeasurementFlag; canonicalValue: number } => {
+export const assessMeasurement = (
+  input: MeasurementInput,
+  profile: Pick<PatientProfile, 'ageBand'> & { sex?: string } = { ageBand: 'unknown' },
+): { flag: MeasurementFlag; canonicalValue: number; evaluation: Evaluation; facts: Record<string, string | number> } => {
   const type = MEASUREMENT_TYPES[input.type];
   if (!type) throw new ValidationError(`Unknown measurement type. Use one of: ${MEASUREMENT_TYPE_KEYS.join(', ')}`);
   if (!type.units.includes(input.unit)) {
@@ -122,7 +127,13 @@ export const assessMeasurement = (input: MeasurementInput): { flag: MeasurementF
     throw new ValidationError(`${type.label} takes a single value`);
   }
 
-  return { flag, canonicalValue };
+  const facts: Record<string, string | number> = { 'measurement.type': input.type, 'measurement.value': canonicalValue };
+  if (input.value2 !== undefined) facts['measurement.value2'] = input.value2;
+  const evaluation = evaluate('vitalSigns', facts, profile);
+  if (!ADULT_BANDS.includes(profile.ageBand)) flag = 'unassessed';
+  if (evaluation.level === 'urgent' || evaluation.level === 'emergency') flag = 'urgent';
+
+  return { flag, canonicalValue, evaluation, facts };
 };
 
 const MAX_FUTURE_MS = 10 * 60_000;
@@ -138,7 +149,7 @@ export const addMeasurement = async (
   if (measuredAt.getTime() > Date.now() + MAX_FUTURE_MS) throw new ValidationError('The reading time cannot be in the future');
   if (measuredAt.getTime() < Date.now() - MAX_AGE_MS) throw new ValidationError('Readings older than 5 years cannot be added');
 
-  const { flag } = assessMeasurement(input);
+  const { flag, evaluation, facts } = assessMeasurement(input, await patientProfile(patientUserId));
   const [created] = await db
     .insert(patientMeasurements)
     .values({
@@ -154,7 +165,33 @@ export const addMeasurement = async (
       notes: input.notes || null,
     })
     .returning();
-  return { ...present(created), advice: adviceFor(flag) };
+
+  // EM05: a dangerous reading opens (or joins) an emergency case for responders to review.
+  let emergencyCaseId: string | null = null;
+  if (flag === 'urgent') {
+    try {
+      const raised = await raiseSignal({
+        patientUserId,
+        source: 'measurement',
+        sourceRef: created.measurementId,
+        idempotencyKey: `measurement-${created.measurementId}`,
+        facts,
+        evaluation,
+      });
+      emergencyCaseId = raised.caseId;
+    } catch (error) {
+      logger.error('Could not raise an emergency signal for a reading', { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  const ruleAdvice = evaluation.matched[0]?.advice;
+  // Without a usable rule set nothing can be called urgent, so out-of-range advice says when to call.
+  const advice =
+    (flag === 'urgent' && ruleAdvice) ||
+    (evaluation.ruleSet === null && (flag === 'low' || flag === 'high')
+      ? 'This reading is outside the usual range. If you feel unwell, call 912 or go to the nearest health facility now.'
+      : adviceFor(flag));
+  const { emergencyNumber } = await getSettings();
+  return { ...present(created), advice: advice ? advice.replace(/\b912\b/g, emergencyNumber) : advice, emergencyCaseId };
 };
 
 const adviceFor = (flag: MeasurementFlag) =>
@@ -162,6 +199,8 @@ const adviceFor = (flag: MeasurementFlag) =>
     ? 'This reading is outside the safe range. If you feel unwell, call 912 or go to the nearest health facility now.'
     : flag === 'normal'
       ? null
+      : flag === 'unassessed'
+        ? 'Saved. Adult ranges are not used for children, so ask your doctor what this reading means.'
       : 'This reading is outside the usual range. Mention it to your doctor, and take it again later.';
 
 const present = (row: typeof patientMeasurements.$inferSelect) => ({

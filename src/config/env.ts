@@ -54,6 +54,10 @@ const envSchema = z.object({
   INTAKE_GRAPH: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/, 'INTAKE_GRAPH must look like general-intake@0.1.0').default('general-intake@0.1.0'),
   // Draft (not clinically approved) content is refused in production unless this is 'true'.
   ALLOW_DRAFT_CLINICAL_CONTENT: z.enum(['true', 'false']).optional(),
+  RED_FLAG_RULES: z.string().default('emergency/red-flags@0.1.0'),
+  VITAL_SIGN_RULES: z.string().default('measurements/vital-signs@0.1.0'),
+  // EM13: how often unacknowledged emergency alerts are checked for escalation (0 turns it off).
+  ESCALATION_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(60),
   INTAKES_PER_PATIENT_PER_DAY: z.coerce.number().int().min(1).max(100).default(10),
 
   // Resend (https://resend.com)
@@ -160,6 +164,11 @@ export const config = {
       ? envVars.ALLOW_DRAFT_CLINICAL_CONTENT === 'true'
       : envVars.NODE_ENV !== 'production',
     intakesPerPatientPerDay: envVars.INTAKES_PER_PATIENT_PER_DAY,
+    redFlagRules: envVars.RED_FLAG_RULES,
+    vitalSignRules: envVars.VITAL_SIGN_RULES,
+  },
+  emergency: {
+    escalationIntervalSeconds: envVars.ESCALATION_INTERVAL_SECONDS,
   },
   pesapal: {
     environment: envVars.PESAPAL_ENVIRONMENT,

@@ -30,6 +30,8 @@ describeContent('question graph and shared test cases (isanomed-clinical)', () =
           .readdirSync(path.join(clinicalDir, 'test-cases', graphId))
           .map((file) => JSON.parse(fs.readFileSync(path.join(clinicalDir, 'test-cases', graphId, file), 'utf8'))),
       )
+      // Rule-set test cases (with "ruleSet" instead of "graph") run in emergency.test.ts.
+      .filter((suite) => typeof suite.graph === 'string')
     : [];
 
   it('has at least one test suite', () => {

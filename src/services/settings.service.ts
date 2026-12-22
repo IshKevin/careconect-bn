@@ -14,6 +14,9 @@ import { logger } from '../config/logger';
 // - aiExtractEnabled / aiInterviewEnabled / aiSummaryEnabled (AI16 kill switch): false stops the
 //   backend calling that AI capability (at once on this server, within 15 seconds on others).
 //   Intake carries on as a fixed form.
+// - emergencyNumber (EM08): the number every emergency button dials. Apps keep a copy for use offline.
+// - emergencyEscalationMinutes (EM13): how long an emergency alert may wait for a responder to
+//   acknowledge it before the next tier is alerted.
 // - maintenanceMode + maintenanceMessage: the web app shows the message, and the API refuses
 //   changes (POST, PUT, PATCH, DELETE) from everyone except admins. Reading and signing in still work.
 
@@ -27,6 +30,8 @@ export const settingsSchema = z.object({
   aiExtractEnabled: z.boolean(),
   aiInterviewEnabled: z.boolean(),
   aiSummaryEnabled: z.boolean(),
+  emergencyNumber: z.string().trim().regex(/^\+?\d{2,15}$/, 'Use digits only, for example 912'),
+  emergencyEscalationMinutes: z.number().int().min(1, 'Use at least 1 minute').max(60, 'Use at most 60 minutes'),
 });
 
 export type SystemSettings = z.infer<typeof settingsSchema>;
@@ -41,6 +46,8 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   aiExtractEnabled: true,
   aiInterviewEnabled: true,
   aiSummaryEnabled: true,
+  emergencyNumber: '912',
+  emergencyEscalationMinutes: 5,
 };
 
 export interface SettingsView extends SystemSettings {
@@ -91,6 +98,7 @@ export const updateSettings = async (input: unknown, adminUserId: string): Promi
 /** Settings anyone may see (no admin details). */
 export const publicSettings = (s: SettingsView) => ({
   supportEmail: s.supportEmail,
+  emergencyNumber: s.emergencyNumber,
   patientChangeCutoffHours: s.patientChangeCutoffHours,
   allowSelfSignup: s.allowSelfSignup,
   maintenance: { enabled: s.maintenanceMode, message: s.maintenanceMode ? s.maintenanceMessage : null },

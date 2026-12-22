@@ -6,6 +6,7 @@ import { logger } from './config/logger';
 import { attachVideoSignaling } from './realtime/video-signaling';
 import { runReconciliation } from './services/reconciliation.service';
 import { startReminderWorker } from './services/appointment-notify.service';
+import { startEscalationWorker } from './services/emergency.service';
 
 // Server startup function
 const startServer = async (): Promise<void> => {
@@ -53,6 +54,7 @@ const startServer = async (): Promise<void> => {
 
     // PC04: appointment reminders (off when REMINDER_INTERVAL_MINUTES=0).
     startReminderWorker(config.reminders.intervalMinutes);
+    startEscalationWorker(config.emergency.escalationIntervalSeconds);
 
     // Graceful shutdown handlers
     const gracefulShutdown = async (signal: string): Promise<void> => {

@@ -77,6 +77,7 @@ const updatePreferencesSchema = z.object({
   // Kinyarwanda can be chosen now; screens switch once approved translations exist (PA11).
   language: z.enum(['en', 'rw']).optional(),
   textSize: z.enum(['normal', 'large', 'larger']).optional(),
+  notifyContactsInEmergency: z.boolean().optional(),
 });
 
 const addFamilyMemberSchema = z.object({
@@ -459,6 +460,7 @@ export class PatientService {
       appointmentReminders: v.appointmentReminders,
       language: v.language,
       textSize: v.textSize,
+      notifyContactsInEmergency: v.notifyContactsInEmergency,
       updatedAt: new Date(),
     };
     await db
@@ -479,6 +481,7 @@ export class PatientService {
         appointmentReminders: patientPreferences.appointmentReminders,
         language: patientPreferences.language,
         textSize: patientPreferences.textSize,
+        notifyContactsInEmergency: patientPreferences.notifyContactsInEmergency,
         updatedAt: patientPreferences.updatedAt,
       })
       .from(patientPreferences)
@@ -492,6 +495,7 @@ export class PatientService {
       appointmentReminders: row?.appointmentReminders ?? true,
       language: row?.language ?? 'en',
       textSize: row?.textSize ?? 'normal',
+      notifyContactsInEmergency: row?.notifyContactsInEmergency ?? false,
       updatedAt: row?.updatedAt ?? null,
     };
   }

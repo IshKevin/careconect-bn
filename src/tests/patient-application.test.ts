@@ -26,6 +26,18 @@ describe('measurements (PB04)', () => {
     expect(() => assessMeasurement({ type: 'mood', value: 3, unit: 'x', measuredAt: at })).toThrow(/Unknown/);
   });
 
+  it('does not apply adult ranges to children (EM03)', () => {
+    expect(assessMeasurement({ type: 'oxygen_saturation', value: 90, unit: '%', measuredAt: at }, { ageBand: '5-17' }).flag).toBe('unassessed');
+    expect(assessMeasurement({ type: 'oxygen_saturation', value: 90, unit: '%', measuredAt: at }, { ageBand: '40-64' }).flag).toBe('urgent');
+  });
+
+  it('takes the urgent flag from the vital-sign rule set (EM05)', () => {
+    const result = assessMeasurement({ type: 'heart_rate', value: 135, unit: 'bpm', measuredAt: at });
+    expect(result.flag).toBe('urgent');
+    expect(result.evaluation.ruleSet).toBe('measurements/vital-signs@0.1.0');
+    expect(result.evaluation.matched.map((m) => m.id)).toEqual(['heart-rate-high']);
+  });
+
   it('converts glucose in mg/dL before flagging', () => {
     expect(assessMeasurement({ type: 'blood_glucose', value: 90, unit: 'mg/dL', measuredAt: at }).flag).toBe('normal');
     expect(assessMeasurement({ type: 'blood_glucose', value: 45, unit: 'mg/dL', measuredAt: at }).flag).toBe('urgent');

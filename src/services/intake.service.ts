@@ -17,6 +17,8 @@ import {
 import { NotFoundError, RateLimitError, ValidationError } from '../utils/errors';
 import { hasConsent } from './consent.service';
 import { EMERGENCY_ADVICE } from './symptom.service';
+import { evaluate } from './rules-engine.service';
+import { patientProfile, raiseSignal } from './emergency.service';
 import {
   AnswerError,
   ageBandFor,
@@ -318,7 +320,11 @@ export const answerIntake = async (patientUserId: string, intakeId: string, subm
         .where(eq(intakeSessions.intakeId, intakeId))
         .returning();
       logger.warn(`Intake ${intakeId}: emergency warning option chosen`);
-      return { session: updated, rows, done: true as const };
+      const facts = {
+        'intake.warningSigns': (answers[warningId] as string[] | undefined) ?? [],
+        'intake.warningSignsRecheck': (answers[warningId + RECHECK_SUFFIX] as string[] | undefined) ?? [],
+      };
+      return { session: updated, rows, done: true as const, facts };
     }
 
     const [updated] = await tx
@@ -334,7 +340,17 @@ export const answerIntake = async (patientUserId: string, intakeId: string, subm
     return { session: updated, rows, done: false as const };
   });
 
-  if (outcome.done) return patientView(outcome.session, outcome.rows);
+  if (outcome.done) {
+    // Section 7: the case is raised after the intake is saved. The graph's emergency options are
+    // the floor, so an unloadable or disagreeing rule set can never lower the level (section 7.3).
+    try {
+      const evaluation = evaluate('redFlags', outcome.facts, await patientProfile(patientUserId));
+      await raiseSignal({ patientUserId, source: 'intake', sourceRef: intakeId, idempotencyKey: `intake-${intakeId}`, facts: outcome.facts, evaluation, floor: 'emergency' });
+    } catch (error) {
+      logger.error(`Intake ${intakeId}: could not raise an emergency signal`, { error: error instanceof Error ? error.message : String(error) });
+    }
+    return patientView(outcome.session, outcome.rows);
+  }
   const next = await advance(outcome.session, outcome.rows);
   return patientView(next, outcome.rows);
 };

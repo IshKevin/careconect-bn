@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'crypto';
 import { db } from '../config/database';
-import { emailSuppressions } from '../db/schemas';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { emailSuppressions, emergencyCases, emergencyNotifications } from '../db/schemas';
 import { logger } from '../config/logger';
 
 // Resend signs webhooks with Svix. Signed content is "<svix-id>.<svix-timestamp>.<raw body>",
@@ -34,11 +35,40 @@ export const verifyResendSignature = (rawBody: Buffer, headers: SvixHeaders, sec
 
 interface ResendEvent {
   type: string;
-  data?: { to?: string[] | string };
+  data?: { to?: string[] | string; email_id?: string };
 }
+
+/**
+ * EM09/EM13: emergency notifications are only marked delivered when the provider says so.
+ * A later bounce overrides an earlier delivered event; delivered never overrides failed.
+ */
+const recordEmergencyDelivery = async (event: ResendEvent): Promise<void> => {
+  const id = event.data?.email_id;
+  if (!id) return;
+  if (event.type === 'email.delivered') {
+    await db
+      .update(emergencyNotifications)
+      .set({ status: 'delivered', updatedAt: new Date() })
+      .where(and(eq(emergencyNotifications.providerMessageId, id), eq(emergencyNotifications.status, 'accepted')));
+  } else if (event.type === 'email.bounced' || event.type === 'email.complained') {
+    const failed = await db
+      .update(emergencyNotifications)
+      .set({ status: 'failed', detail: event.type === 'email.bounced' ? 'bounced' : 'complained', updatedAt: new Date() })
+      .where(and(eq(emergencyNotifications.providerMessageId, id), inArray(emergencyNotifications.status, ['accepted', 'delivered'])))
+      .returning({ caseId: emergencyNotifications.caseId });
+    // EM13: a failed alert on a case nobody has taken yet must be visible in the console.
+    for (const { caseId } of failed) {
+      await db
+        .update(emergencyCases)
+        .set({ needsAttention: 'delivery_failed', updatedAt: new Date() })
+        .where(and(eq(emergencyCases.caseId, caseId), isNull(emergencyCases.acknowledgedAt), inArray(emergencyCases.status, ['open', 'escalated'])));
+    }
+  }
+};
 
 /** Records bounced and complained addresses so later transactional mail is skipped. */
 export const handleResendEvent = async (event: ResendEvent): Promise<{ suppressed: number }> => {
+  await recordEmergencyDelivery(event);
   const reason = event.type === 'email.bounced' ? 'bounced' : event.type === 'email.complained' ? 'complained' : null;
   if (!reason) return { suppressed: 0 };
 

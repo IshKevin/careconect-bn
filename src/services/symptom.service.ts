@@ -2,6 +2,11 @@ import { and, desc, eq, lt } from 'drizzle-orm';
 import { db } from '../config/database';
 import { patientSymptomCheckins } from '../db/schemas';
 import { ValidationError } from '../utils/errors';
+import { logger } from '../config/logger';
+import { evaluate } from './rules-engine.service';
+import type { TriageLevel } from '../db/schemas';
+import { adviceFor, patientProfile, raiseSignal } from './emergency.service';
+import { getSettings } from './settings.service';
 
 // PB03: symptom check-ins. IsanoMed does not diagnose: a check-in is a record for the patient and
 // their doctor. When the patient ticks a warning sign, the reply tells them to get help now.
@@ -58,11 +63,34 @@ export const addCheckin = async (patientUserId: string, input: CheckinInput) => 
     })
     .returning();
 
-  const urgent = warningSigns.length > 0;
+  // Section 7: the approved red-flag rules decide the level. If they cannot be loaded, any
+  // warning sign still counts as an emergency (fail safe).
+  const facts = { 'checkin.warningSigns': warningSigns };
+  const evaluation = evaluate('redFlags', facts, await patientProfile(patientUserId));
+  const floor: TriageLevel = evaluation.ruleSet === null && warningSigns.length ? 'emergency' : 'information';
+  const { emergencyNumber } = await getSettings();
+  let level: TriageLevel = evaluation.level === 'information' ? floor : evaluation.level;
+  let caseId: string | null = null;
+  if (level !== 'information') {
+    try {
+      const raised = await raiseSignal({ patientUserId, source: 'checkin', sourceRef: created.checkinId, idempotencyKey: `checkin-${created.checkinId}`, facts, evaluation, floor });
+      level = raised.level;
+      caseId = raised.caseId;
+    } catch (error) {
+      // The patient still gets the advice below; the failure is logged for follow-up.
+      logger.error('Could not raise an emergency signal for a check-in', { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  const urgent = level === 'emergency' || level === 'urgent';
   return {
     ...created,
     urgent,
-    advice: urgent ? EMERGENCY_ADVICE : 'Saved. If your symptoms get worse, book an appointment or call 912 in an emergency.',
+    triageLevel: level,
+    emergencyCaseId: caseId,
+    emergencyNumber,
+    advice: urgent
+      ? adviceFor(evaluation, level, emergencyNumber) ?? EMERGENCY_ADVICE.replace(/\b912\b/g, emergencyNumber)
+      : `Saved. If your symptoms get worse, book an appointment or call ${emergencyNumber} in an emergency.`,
   };
 };
 

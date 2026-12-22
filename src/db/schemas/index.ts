@@ -258,3 +258,15 @@ export type {
   AiCapability,
   AiFeedbackAction,
 } from './intake';
+export {
+  emergencyCases,
+  emergencySignals,
+  emergencyCaseEvents,
+  emergencyNotifications,
+  emergencyResponders,
+  TRIAGE_LEVELS,
+  CASE_STATUSES,
+  OPEN_CASE_STATUSES,
+  SIGNAL_SOURCES,
+} from './emergency';
+export type { EmergencyCase, TriageLevel, CaseLevel, CaseStatus, SignalSource, CaseLocation, NotificationStatus } from './emergency';

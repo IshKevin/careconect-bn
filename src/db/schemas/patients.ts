@@ -119,6 +119,8 @@ export const patientPreferences = pgTable('patient_preferences', {
   language: varchar('language', { length: 10 }).notNull().default('en'),
   textSize: varchar('text_size', { length: 10 }).notNull().default('normal'),
   appointmentReminders: boolean('appointment_reminders').notNull().default(true),
+  // EM09: off unless the patient allows emergency contacts to be told when they ask for help.
+  notifyContactsInEmergency: boolean('notify_contacts_in_emergency').notNull().default(false),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
 

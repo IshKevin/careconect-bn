@@ -5,7 +5,8 @@ import { emailSuppressions } from '../db/schemas';
 import { isDemoEmail } from '../db/demo-accounts';
 import { getSettings } from './settings.service';
 
-const SECURITY_TEMPLATES = new Set<string>(['password-reset', 'email-verify']);
+// Sent even when an admin turns appointment and payment emails off.
+const SECURITY_TEMPLATES = new Set<string>(['password-reset', 'email-verify', 'emergency-contact-alert', 'emergency-responder-alert']);
 import { config } from '../config/env';
 import { logger } from '../config/logger';
 
@@ -21,7 +22,9 @@ export type EmailTemplateName =
   | 'emergency-contact-verify'
   | 'appointment-rescheduled'
   | 'appointment-cancelled'
-  | 'appointment-reminder';
+  | 'appointment-reminder'
+  | 'emergency-contact-alert'
+  | 'emergency-responder-alert';
 
 export interface RenderedEmail {
   subject: string;
@@ -57,6 +60,31 @@ export const templates: Record<EmailTemplateName, (data: Record<string, string>)
        <p>If you do not know this person, choose decline.</p>`,
     ),
     text: `${patientName} added you as an emergency contact on IsanoMed. You would only be contacted if they need help. Confirm or decline (valid 7 days): ${link}`,
+  }),
+
+  // EM09: to a verified emergency contact who the patient allowed to be told. Who and when, and
+  // where if the patient shared a location; never what is wrong (NT08).
+  'emergency-contact-alert': ({ patientName, time, locationLink, emergencyNumber }) => ({
+    subject: `${patientName} asked for help through IsanoMed`,
+    html: layout(
+      `${patientName} asked for help`,
+      `<p>${escapeHtml(patientName)} asked for emergency help through IsanoMed at ${escapeHtml(time)}.</p>
+       <p>Please try to reach them now. If you cannot reach them, or they need urgent care, call ${escapeHtml(emergencyNumber)}.</p>
+       ${locationLink ? `<p>They shared their location: <a href="${escapeHtml(locationLink)}">open the map</a>.</p>` : ''}
+       <p>You get this email because ${escapeHtml(patientName)} chose you as an emergency contact.</p>`,
+    ),
+    text: `${patientName} asked for emergency help through IsanoMed at ${time}. Please try to reach them now. If you cannot reach them, or they need urgent care, call ${emergencyNumber}.${locationLink ? ` Location: ${locationLink}` : ''}`,
+  }),
+
+  // EM13: to staff on the responder roster. No patient health details in the email; the console has them.
+  'emergency-responder-alert': ({ level, time, link, tier }) => ({
+    subject: `IsanoMed ${level} alert waiting for a responder${tier === '2' ? ' (escalated)' : ''}`,
+    html: layout(
+      `${level[0].toUpperCase()}${level.slice(1)} alert`,
+      `<p>An IsanoMed ${escapeHtml(level)} alert raised at ${escapeHtml(time)} is waiting for a responder${tier === '2' ? ' and has been escalated to you' : ''}.</p>
+       <p><a href="${escapeHtml(link)}">Open the alert</a> to acknowledge it.</p>`,
+    ),
+    text: `An IsanoMed ${level} alert raised at ${time} is waiting for a responder${tier === '2' ? ' (escalated)' : ''}. Open: ${link}`,
   }),
 
   // Appointment emails say who and when, never why.
@@ -149,6 +177,12 @@ export interface SendTemplateOptions {
   idempotencyKey?: string;
 }
 
+export interface SendResult {
+  status: 'accepted' | 'skipped' | 'failed';
+  providerMessageId?: string;
+  reason?: string;
+}
+
 export class EmailService {
   private client: Resend | null;
 
@@ -161,23 +195,31 @@ export class EmailService {
    * outage never fails the user's request (password reset, payment callback).
    */
   async sendTemplate(options: SendTemplateOptions): Promise<boolean> {
+    return (await this.sendTemplateTracked(options)).status === 'accepted';
+  }
+
+  /**
+   * Like sendTemplate, but says what happened. 'accepted' means the provider took the message, not
+   * that it arrived; delivery is confirmed later by the provider's webhook (providerMessageId).
+   */
+  async sendTemplateTracked(options: SendTemplateOptions): Promise<SendResult> {
     const rendered = templates[options.template](options.data);
 
     if (!this.client) {
       logger.warn(`Email not sent (Resend not configured): ${options.template}`);
-      return false;
+      return { status: 'skipped', reason: 'email_not_configured' };
     }
 
     // Admin setting: appointment confirmations and receipts can be switched off. Security emails always go out.
     if (!SECURITY_TEMPLATES.has(options.template) && !(await getSettings()).emailNotifications) {
       logger.info(`Email skipped (notifications turned off by an admin): ${options.template}`);
-      return false;
+      return { status: 'skipped', reason: 'notifications_off' };
     }
 
     // Demo accounts use a domain with no mailbox; sending there would only bounce.
     if (isDemoEmail(options.to)) {
       logger.info(`Email skipped (demo account): ${options.template}`);
-      return false;
+      return { status: 'skipped', reason: 'demo_address' };
     }
 
     // Skip addresses that bounced or complained earlier (see resend-webhook.ts).
@@ -188,13 +230,13 @@ export class EmailService {
       .limit(1);
     if (suppressed) {
       logger.warn(`Email skipped (address suppressed): ${options.template}`);
-      return false;
+      return { status: 'failed', reason: 'address_suppressed' };
     }
 
     const attempts = 3;
     for (let attempt = 1; attempt <= attempts; attempt++) {
       try {
-        const { error } = await this.client.emails.send(
+        const { data, error } = await this.client.emails.send(
           {
             from: config.email.fromAddress,
             to: options.to,
@@ -206,14 +248,14 @@ export class EmailService {
           options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : undefined,
         );
 
-        if (!error) return true;
+        if (!error) return { status: 'accepted', providerMessageId: data?.id };
         logger.error(`Resend error on attempt ${attempt}: ${error.message}`);
       } catch (error) {
         logger.error(`Resend request failed on attempt ${attempt}`, error);
       }
       await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
     }
-    return false;
+    return { status: 'failed', reason: 'provider_error' };
   }
 }
 
