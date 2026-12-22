@@ -398,6 +398,11 @@ export const adminDashboard = async () => {
     incidentCounts(),
     listAlerts('firing'),
   ]);
+  // Section 13 queues.
+  const [coordination] = (await db.execute(sql`SELECT
+      (SELECT count(*)::int FROM sponsor_profiles WHERE status = 'pending') AS sponsors,
+      (SELECT count(*)::int FROM insurance_coverages WHERE status = 'unverified') AS coverages,
+      (SELECT count(*)::int FROM insurance_claims WHERE status IN ('submitted', 'acknowledged')) AS claims`)) as unknown as { sponsors: number; coverages: number; claims: number }[];
   const registrationsPending = facilityRows.find((r) => r.status === 'pending')?.n ?? 0;
 
   const toMap = <T extends { n: number }>(rows: (T & { status?: string | null; userType?: string })[], key: 'status' | 'userType') =>
@@ -440,6 +445,9 @@ export const adminDashboard = async () => {
       refunds: pendingRefunds.length,
       supportTickets: tickets,
       incidents,
+      sponsorVerifications: coordination.sponsors,
+      insuranceVerifications: coordination.coverages,
+      openClaims: coordination.claims,
       serviceAlerts: firingAlerts.map((a) => ({ alertId: a.alertId, checkKey: a.checkKey, detail: a.detail, startedAt: a.startedAt })),
     },
     reconciliation: lastRun

@@ -3,6 +3,7 @@ import { db } from '../config/database';
 import { sponsorLinks, userProfiles, users, type SponsorLinkStatus } from '../db/schemas';
 import { AuthorizationError, ConflictError, NotFoundError, ValidationError } from '../utils/errors';
 import { assertEmailVerified } from './access.service';
+import { assertMayHaveMedicalAccess, assertMaySponsor, sponsorStatus } from './sponsor-verification.service';
 
 type RelationshipValue = typeof sponsorLinks.$inferInsert['relationship'];
 
@@ -45,6 +46,8 @@ export const requestSponsorLink = async (
 ): Promise<{ message: string; link?: SponsorLinkView }> => {
   const genericMessage = 'If a patient account matches that email, a link request has been sent for their approval.';
   await assertEmailVerified(sponsor.userId);
+  // CC04: organizations, and rejected or suspended sponsors, are refused before any lookup.
+  await assertMaySponsor(sponsor.userId);
 
   const [patient] = await db
     .select({ userId: users.userId, userType: users.userType })
@@ -93,7 +96,9 @@ export const requestSponsorLink = async (
 
 // Links where the requester is the sponsor or the patient. Each link carries both parties' names,
 // so a patient can see who is sponsoring them and a sponsor can see whom they sponsor.
-export const listSponsorLinks = async (user: SponsorRequester): Promise<(SponsorLinkView & { sponsorName: string; patientName: string })[]> => {
+export const listSponsorLinks = async (
+  user: SponsorRequester,
+): Promise<(SponsorLinkView & { sponsorName: string; patientName: string; sponsorVerification: string | null; medicalAccessEffective: boolean })[]> => {
   const rows = await db
     .select()
     .from(sponsorLinks)
@@ -109,10 +114,17 @@ export const listSponsorLinks = async (user: SponsorRequester): Promise<(Sponsor
     for (const p of profiles) names.set(p.userId, `${p.firstName} ${p.lastName}`.trim());
   }
 
+  // CC04: the patient sees whether each sponsor is verified before giving medical access.
+  const verification = new Map<string, string | null>();
+  for (const id of new Set(rows.map((r) => r.sponsorUserId))) verification.set(id, (await sponsorStatus(id))?.status ?? null);
   return rows.map((row) => ({
     ...toView(row),
     sponsorName: names.get(row.sponsorUserId) ?? 'Sponsor',
     patientName: names.get(row.patientUserId) ?? 'Patient',
+    sponsorVerification: verification.get(row.sponsorUserId) ?? null,
+    // Access granted earlier stops working while the sponsor is not verified.
+    medicalAccessEffective:
+      row.status === 'active' && row.medicalAccessGranted && [null, 'verified'].includes(verification.get(row.sponsorUserId) ?? null),
   }));
 };
 
@@ -146,6 +158,8 @@ export const updateSponsorLink = async (
   if (input.medicalAccessGranted === true && link.status !== 'active' && input.status !== 'active') {
     throw new ValidationError('Approve the link before granting medical access');
   }
+  // CC04: medical access only for a sponsor IsanoMed has verified.
+  if (input.medicalAccessGranted === true) await assertMayHaveMedicalAccess(link.sponsorUserId);
 
   const now = new Date();
   const updates: Partial<typeof sponsorLinks.$inferInsert> = { updatedAt: now };

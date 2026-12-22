@@ -28,6 +28,7 @@ import { emailService } from './email.service';
 import { getSettings } from './settings.service';
 import { ageBandFor } from './clinical-content.service';
 import { evaluate, higher, type Evaluation, type Facts } from './rules-engine.service';
+import { assertDispatchConfirmed, caseDispatches, patientDispatchView } from './dispatch.service';
 
 // Section 7: emergency cases.
 //
@@ -497,6 +498,8 @@ const patientView = async (c: EmergencyCase) => {
     outcome: c.outcome,
     cancelReason: c.cancelReason,
     locationShared: c.location !== null,
+    // CC13: outside responders asked for help; "confirmed" only when the responder confirmed it.
+    dispatches: await patientDispatchView(c.caseId),
     contacts: notes.map((n) => ({
       name: n.name,
       status: n.status === 'accepted' ? 'sent' : n.status, // sent = handed to the provider, delivery not yet confirmed
@@ -727,6 +730,8 @@ export const getCase = async (caseId: string) => {
     },
     signals,
     events: events.map((e) => ({ ...e, actorName: e.actorUserId ? actorNames.get(e.actorUserId) ?? null : null })),
+    // CC13: requests to outside responders, with their confirmation state.
+    dispatches: await caseDispatches(caseId),
     notifications: notifications.map((n) => ({ ...n, status: n.status })),
   };
 };
@@ -785,13 +790,15 @@ export const addNote = async (caseId: string, actorUserId: string, input: { text
 export const closeCase = async (
   caseId: string,
   actor: { userId: string; isAdmin: boolean },
-  input: { outcome: CloseOutcome; notes?: string; followUp?: string },
+  input: { outcome: CloseOutcome; notes?: string; followUp?: string; confirmationReference?: string },
 ) => {
   const c = await caseOr404(caseId);
   requireOpen(c);
   if (!c.ownerUserId) throw new ValidationError('Acknowledge the emergency before closing it');
   if (c.ownerUserId !== actor.userId && !actor.isAdmin) throw new ConflictError('Only the responder handling this emergency can close it');
   if (input.outcome === 'other' && !input.notes) throw new ValidationError('Describe the outcome');
+  // CC13: "ambulance sent" only with a confirmed dispatch or the reference the ambulance service gave.
+  const dispatch = input.outcome === 'ambulance_dispatched' ? await assertDispatchConfirmed(caseId, input.confirmationReference) : null;
   const [updated] = await db
     .update(emergencyCases)
     .set({
@@ -808,7 +815,7 @@ export const closeCase = async (
     .where(and(eq(emergencyCases.caseId, caseId), inArray(emergencyCases.status, OPEN_CASE_STATUSES)))
     .returning({ caseId: emergencyCases.caseId });
   if (!updated) throw new ConflictError('This emergency is already closed');
-  await addEvent(db, caseId, 'closed', actor.userId, { outcome: input.outcome, followUp: input.followUp ?? null });
+  await addEvent(db, caseId, 'closed', actor.userId, { outcome: input.outcome, followUp: input.followUp ?? null, ...(dispatch && { dispatchConfirmedVia: dispatch }) });
   return getCase(caseId);
 };
 

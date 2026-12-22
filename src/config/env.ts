@@ -8,6 +8,8 @@ const envSchema = z.object({
   PORT: z.string().transform(Number).default('3000'),
   API_VERSION: z.string().default('v1'),
   FRONTEND_URL: z.string().url().default('http://localhost:3001'),
+  PUBLIC_API_URL: z.string().url().optional(),
+  PARTNER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
   CORS_ORIGIN: z.string().default('http://localhost:3001'),
 
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
@@ -121,6 +123,9 @@ export const config = {
   port: envVars.PORT,
   apiVersion: envVars.API_VERSION,
   frontendUrl: envVars.FRONTEND_URL,
+  // Section 13: this API's public address, given to approved partners for their signed callbacks.
+  publicApiUrl: envVars.PUBLIC_API_URL?.replace(/\/$/, ''),
+  partnerTimeoutMs: envVars.PARTNER_TIMEOUT_MS,
   corsOrigin: envVars.CORS_ORIGIN,
 
   database: {

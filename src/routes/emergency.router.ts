@@ -28,6 +28,7 @@ import {
   type CloseOutcome,
   type LocationInput,
 } from '../services/emergency.service';
+import { availableDispatchPartners, cancelDispatch, caseDispatches, recordPhoneOutcome, requestDispatch } from '../services/dispatch.service';
 
 // Section 7.
 // Patients:   /api/v1/patient/emergency/...   (SOS, their own cases, location, cancel)
@@ -198,12 +199,58 @@ router.post(
         outcome: z.enum(CLOSE_OUTCOMES),
         notes: z.string().trim().max(2000).optional(),
         followUp: z.string().trim().max(1000).optional(),
+        confirmationReference: z.string().trim().max(200).optional(),
       }),
       req.body,
     );
     const isAdmin = ['admin', 'super_admin'].includes(req.user!.userType);
-    return closeCase(parse(uuid, req.params.caseId), { userId: req.user!.userId, isAdmin }, body as { outcome: CloseOutcome; notes?: string; followUp?: string });
+    return closeCase(
+      parse(uuid, req.params.caseId),
+      { userId: req.user!.userId, isAdmin },
+      body as { outcome: CloseOutcome; notes?: string; followUp?: string; confirmationReference?: string },
+    );
   }),
+);
+
+// ---- Dispatch to emergency services (CC13) -----------------------------------
+// Only a confirmed dispatch tells the patient help was sent; see dispatch.service.
+
+const responderActor = (req: Request) => ({ userId: req.user!.userId, isAdmin: ['admin', 'super_admin'].includes(req.user!.userType) });
+
+router.get('/dispatch-partners', requireAuth, requireResponder, wrap(() => availableDispatchPartners()));
+router.get('/cases/:caseId/dispatches', requireAuth, requireResponder, wrap((req) => caseDispatches(parse(uuid, req.params.caseId))));
+router.post(
+  '/cases/:caseId/dispatches',
+  requireAuth,
+  requireResponder,
+  auditSubject,
+  auditActivity,
+  wrap((req) => requestDispatch(parse(uuid, req.params.caseId), responderActor(req), parse(z.object({ partnerId: uuid }), req.body).partnerId)),
+);
+router.post(
+  '/dispatches/:dispatchId/phone-outcome',
+  requireAuth,
+  requireResponder,
+  auditActivity,
+  wrap((req) => {
+    const body = parse(
+      z.object({
+        outcome: z.enum(['dispatch_confirmed', 'declined']),
+        partnerReference: z.string().trim().max(200).optional(),
+        etaMinutes: z.number().int().min(0).max(600).optional(),
+        note: z.string().trim().max(1000).optional(),
+      }),
+      req.body,
+    );
+    return recordPhoneOutcome(parse(uuid, req.params.dispatchId), responderActor(req), body as { outcome: 'dispatch_confirmed' | 'declined'; partnerReference?: string; etaMinutes?: number; note?: string });
+  }),
+);
+router.post(
+  '/dispatches/:dispatchId/cancel',
+  requireAuth,
+  requireResponder,
+  auditActivity,
+  wrap((req) => cancelDispatch(parse(uuid, req.params.dispatchId), responderActor(req), parse(z.object({ reason: z.string().trim().min(3).max(500) }), req.body).reason)),
 );
 
 // ---- Roster (admin) ----------------------------------------------------------

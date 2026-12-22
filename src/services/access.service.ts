@@ -3,6 +3,7 @@ import { db } from '../config/database';
 import { appointments, consultations, doctors, invoices, sponsorLinks, users } from '../db/schemas';
 import { AuthorizationError } from '../utils/errors';
 import { isOnCareTeam } from './professional.service';
+import { isVerifiedSponsor } from './sponsor-verification.service';
 
 // Central rules for who may act for, or read data about, a patient.
 // Routes call these helpers; they do not repeat the logic.
@@ -78,7 +79,9 @@ export const canReadMedicalRecord = async (user: AccessRequester, patientUserId:
   if (user.userType === 'nurse') return isOnCareTeam(user.userId, patientUserId);
   if (user.userType === 'sponsor' || user.userType === 'patient') {
     const link = await getSponsorLink(user.userId, patientUserId);
-    return link?.status === 'active' && link.medicalAccessGranted;
+    if (!(link?.status === 'active' && link.medicalAccessGranted)) return false;
+    // CC04: a sponsor account must be verified for medical access to work.
+    return user.userType !== 'sponsor' || isVerifiedSponsor(user.userId);
   }
   return false;
 };
