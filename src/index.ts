@@ -7,6 +7,7 @@ import { logger } from './config/logger';
 import { attachVideoSignaling } from './realtime/video-signaling';
 import { runReconciliation } from './services/reconciliation.service';
 import { startMonitorWorker } from './services/monitoring.service';
+import { startSecurityMonitor } from './services/security-monitoring.service';
 import { beat, registerWorker } from './services/worker-heartbeat';
 import { startReminderWorker } from './services/appointment-notify.service';
 import { startNotificationWorker } from './services/notify.service';
@@ -69,6 +70,7 @@ const startServer = async (): Promise<void> => {
     startNotificationWorker(config.notifications.intervalSeconds);
     startEscalationWorker(config.emergency.escalationIntervalSeconds);
     startMonitorWorker(config.monitoring.intervalSeconds);
+    startSecurityMonitor(config.securityMonitor.intervalSeconds);
 
     // Graceful shutdown handlers
     const gracefulShutdown = async (signal: string): Promise<void> => {

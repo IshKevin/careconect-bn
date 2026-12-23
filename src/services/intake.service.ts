@@ -56,7 +56,7 @@ const INTERVIEW_MAX_QUESTIONS = 3;
 const INTERVIEW_MAX_ROUNDS = 2;
 const RECHECK_SUFFIX = '_recheck';
 // Errors after which further calls in the same intake would only make the patient wait.
-const SWITCH_TO_FIXED_FORM = new Set(['TIMEOUT', 'UNREACHABLE', 'MODEL_UNAVAILABLE', 'RATE_LIMITED', 'CAPABILITY_DISABLED', 'UNAUTHORIZED', 'NOT_RECORDED']);
+const SWITCH_TO_FIXED_FORM = new Set(['TIMEOUT', 'UNREACHABLE', 'MODEL_UNAVAILABLE', 'RATE_LIMITED', 'CAPABILITY_DISABLED', 'UNAUTHORIZED', 'NOT_RECORDED', 'DEGRADED']);
 
 const kigaliToday = () => new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 10);
 

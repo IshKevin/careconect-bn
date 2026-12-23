@@ -12,6 +12,8 @@ import { requestId } from './middleware/requestId';
 import 'express-async-errors';
 import { apiRouter } from './routes';
 import { healthCheck } from './config/database';
+import { httpMetrics, metricsEndpoint } from './services/metrics.service';
+import { apiRateLimit } from './middleware/rateLimit';
 
 // Create Express application
 const app = express();
@@ -28,9 +30,18 @@ app.use(cors({ origin: config.corsOrigin.split(',').map((origin) => origin.trim(
 // Request ID middleware (must be early in the chain)
 app.use(requestId);
 
+// Section 15: request metrics (IN07) and an API-wide rate limit (IN14).
+app.use(httpMetrics);
+app.get('/metrics', metricsEndpoint);
+app.use(apiRateLimit);
+
 // HTTP request logging
+// Query strings are left out: they can hold search text or an email address (IN15).
+morgan.token('path', (req) => (req as express.Request).originalUrl.split('?')[0]);
 if (config.env !== 'test') {
-  app.use(morgan(config.env === 'production' ? 'combined' : 'dev'));
+  app.use(morgan(config.env === 'production'
+    ? ':remote-addr - :remote-user [:date[clf]] ":method :path HTTP/:http-version" :status :res[content-length] ":user-agent" :response-time ms'
+    : ':method :path :status :response-time ms - :res[content-length]'));
 }
 
 // Compression middleware

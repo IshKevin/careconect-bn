@@ -1,4 +1,6 @@
 import rateLimit from 'express-rate-limit';
+import { createHash } from 'crypto';
+import { config } from '../config/env';
 
 // Brute-force protection for credential endpoints, keyed by client IP.
 export const authRateLimit = rateLimit({
@@ -28,4 +30,22 @@ export const paymentRateLimit = rateLimit({
   legacyHeaders: false,
   keyGenerator: (req) => req.user?.userId ?? req.ip ?? 'unknown',
   message: { success: false, error: { code: 'RATE_LIMITED', message: 'Too many payment attempts. Try again later.' } },
+});
+
+// Section 15 (IN14): a ceiling on every API route, against scraping and runaway clients. Signed-in
+// callers are counted per access token (hashed; never stored), so people sharing one network are not
+// limited together; others per IP. Provider callbacks, health and metrics are not limited here.
+const EXEMPT = [/^\/health$/, /^\/metrics$/, /\/webhooks?\//];
+export const apiRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: () => config.apiRateLimitPerMinute,
+  skip: (req) => config.apiRateLimitPerMinute === 0 || EXEMPT.some((re) => re.test(req.path)),
+  keyGenerator: (req) => {
+    const auth = req.headers.authorization;
+    if (auth?.startsWith('Bearer ')) return `t:${createHash('sha256').update(auth.slice(7)).digest('hex').slice(0, 32)}`;
+    return `ip:${req.ip ?? 'unknown'}`;
+  },
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { success: false, error: { code: 'RATE_LIMITED', message: 'Too many requests. Slow down and try again in a minute.' } },
 });

@@ -1,7 +1,7 @@
-import { and, desc, eq, lt } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, lt } from 'drizzle-orm';
 import { db } from '../config/database';
 import { patientSymptomCheckins } from '../db/schemas';
-import { ValidationError } from '../utils/errors';
+import { ConflictError, ValidationError } from '../utils/errors';
 import { logger } from '../config/logger';
 import { evaluate } from './rules-engine.service';
 import type { TriageLevel } from '../db/schemas';
@@ -38,7 +38,36 @@ export interface CheckinInput {
   trend: Trend;
   warningSigns?: string[];
   notes?: string;
+  /** IN17: made on the phone; a repeat with the same ID returns the check-in already saved. */
+  clientRecordId?: string;
 }
+
+// IN17: a check-in sent again with the same client record ID (replayed after the reply was lost)
+// returns the row saved the first time; raiseSignal is idempotent per check-in, so no second
+// emergency signal is made. A different check-in under the same ID is refused (409).
+const savedEarlier = async (patientUserId: string, input: CheckinInput, symptoms: string[], warningSigns: string[]) => {
+  const [row] = input.clientRecordId
+    ? await db
+        .select()
+        .from(patientSymptomCheckins)
+        .where(and(eq(patientSymptomCheckins.patientUserId, patientUserId), eq(patientSymptomCheckins.clientRecordId, input.clientRecordId)))
+        .limit(1)
+    : [];
+  const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+  if (
+    !row ||
+    row.severity !== input.severity ||
+    row.trend !== input.trend ||
+    !sameList(row.symptoms, symptoms) ||
+    !sameList([...row.warningSigns].sort(), [...warningSigns].sort())
+  ) {
+    throw new ConflictError('A different check-in was already saved with this record ID.');
+  }
+  return row;
+};
+
+// The client record ID is only for de-duplication; replies and lists leave it out.
+const { clientRecordId: _hidden, ...checkinColumns } = getTableColumns(patientSymptomCheckins);
 
 export const addCheckin = async (patientUserId: string, input: CheckinInput) => {
   const warningSigns = [...new Set(input.warningSigns ?? [])];
@@ -50,7 +79,7 @@ export const addCheckin = async (patientUserId: string, input: CheckinInput) => 
   const symptoms = [...new Set(input.symptoms.map((s) => s.trim()).filter(Boolean))];
   if (!symptoms.length) throw new ValidationError('Enter at least one symptom');
 
-  const [created] = await db
+  const [inserted] = await db
     .insert(patientSymptomCheckins)
     .values({
       patientUserId,
@@ -60,8 +89,11 @@ export const addCheckin = async (patientUserId: string, input: CheckinInput) => 
       trend: input.trend,
       warningSigns,
       notes: input.notes || null,
+      clientRecordId: input.clientRecordId ?? null,
     })
+    .onConflictDoNothing()
     .returning();
+  const { clientRecordId: _clientRecordId, ...created } = inserted ?? (await savedEarlier(patientUserId, input, symptoms, warningSigns));
 
   // Section 7: the approved red-flag rules decide the level. If they cannot be loaded, any
   // warning sign still counts as an emergency (fail safe).
@@ -96,7 +128,7 @@ export const addCheckin = async (patientUserId: string, input: CheckinInput) => 
 
 export const listCheckins = (patientUserId: string, filters: { before?: Date; limit?: number } = {}) =>
   db
-    .select()
+    .select(checkinColumns)
     .from(patientSymptomCheckins)
     .where(
       and(

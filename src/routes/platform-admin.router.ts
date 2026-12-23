@@ -15,6 +15,7 @@ import { FEATURE_KEYS, flagHistory, listFlags, requireFeature, revertFlagChange,
 import { getSettings, settingsHistory, updateSettings } from '../services/settings.service';
 import { releaseOverview } from '../services/clinical-release.service';
 import { aiServiceStatus, evaluateAlerts, listAlerts, monitoringOverview } from '../services/monitoring.service';
+import { acknowledgeSecurityEvent, listSecurityEvents, runSecurityChecks } from '../services/security-monitoring.service';
 import { aiUsageSummary } from '../services/intake.service';
 import {
   assignTicket,
@@ -101,6 +102,13 @@ platformAdminRouter.get('/monitoring', ...admin, auditActivity, wrap(() => monit
 platformAdminRouter.get('/monitoring/alerts', ...admin, auditActivity, wrap((req) =>
   listAlerts(parse(z.enum(['firing', 'resolved']).optional(), req.query.status), parse(z.coerce.number().int().min(1).max(200).default(50), req.query.limit))));
 platformAdminRouter.post('/monitoring/run', ...admin, auditActivity, wrap(() => evaluateAlerts()));
+
+// IN09: suspicious access found in the audit log.
+platformAdminRouter.get('/security-events', ...admin, auditActivity, wrap((req) =>
+  listSecurityEvents(parse(z.enum(['open', 'acknowledged']).optional(), req.query.status), parse(z.coerce.number().int().min(1).max(500).default(100), req.query.limit))));
+platformAdminRouter.post('/security-events/run', ...admin, auditActivity, wrap(async () => ({ opened: await runSecurityChecks() })));
+platformAdminRouter.post('/security-events/:eventId/acknowledge', ...admin, auditActivity, wrap((req) =>
+  acknowledgeSecurityEvent(req.user!.userId, parse(z.string().uuid(), req.params.eventId), parse(z.object({ note: z.string().trim().min(3).max(500) }), req.body).note)));
 
 // AD10: support queue.
 platformAdminRouter.get('/support/counts', ...admin, auditActivity, wrap(() => ticketCounts()));

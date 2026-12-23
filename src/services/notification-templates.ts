@@ -239,6 +239,22 @@ const list: NotificationTemplate[] = [
       },
     },
   },
+  {
+    // IN09: sent to admins when suspicious access is detected. No personal details: the event id only.
+    name: 'security-alert',
+    category: 'operations',
+    urgency: 'urgent',
+    channels: ['email', 'push'],
+    emailTemplate: 'service-alert',
+    publicFields: ['link'],
+    noEscalation: true,
+    text: {
+      en: {
+        inApp: { title: 'Suspicious activity detected', body: '{detail}. Open security events to review it.' },
+        push: { title: 'IsanoMed security', body: 'Suspicious activity was detected. Open the app to review it.' },
+      },
+    },
+  },
 ];
 
 export const TEMPLATES: Record<string, NotificationTemplate> = Object.fromEntries(list.map((t) => [t.name, t]));

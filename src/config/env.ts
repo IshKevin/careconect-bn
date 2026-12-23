@@ -65,6 +65,19 @@ const envSchema = z.object({
   // Without AI_SERVICE_URL every intake runs as a fixed form (AI12).
   AI_SERVICE_URL: z.string().url().optional(),
   AI_SERVICE_TOKEN: z.string().min(32, 'AI_SERVICE_TOKEN must be at least 32 characters').optional(),
+  // Section 15 (IN07): token for GET /metrics (Prometheus). Unset: the endpoint is off.
+  METRICS_TOKEN: z.string().min(32, 'METRICS_TOKEN must be at least 32 characters').optional(),
+  // Section 15 (IN14): requests per minute per signed-in user (or per IP when signed out), across the API. 0: off.
+  API_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(0).max(100000).default(300),
+  // Section 15 (IN08): AI circuit breaker. DRAFT thresholds. When at least AI_BREAKER_MIN_CALLS calls in the
+  // last AI_BREAKER_WINDOW_SECONDS failed at AI_BREAKER_FAILURE_RATE or more, AI is skipped (intakes run as a
+  // fixed form) for AI_BREAKER_OPEN_SECONDS. AI_BREAKER_MIN_CALLS=0 turns it off.
+  AI_BREAKER_MIN_CALLS: z.coerce.number().int().min(0).max(1000).default(5),
+  AI_BREAKER_FAILURE_RATE: z.coerce.number().min(0.01).max(1).default(0.5),
+  AI_BREAKER_WINDOW_SECONDS: z.coerce.number().int().min(10).max(86400).default(300),
+  AI_BREAKER_OPEN_SECONDS: z.coerce.number().int().min(5).max(86400).default(120),
+  // Section 15 (IN09): how often suspicious access is looked for (0: off). Thresholds are DRAFT.
+  SECURITY_MONITOR_INTERVAL_SECONDS: z.coerce.number().int().min(0).max(86400).default(300),
   // Section 12: the data platform's token for GET /analytics/events. Unset: the endpoint is off.
   ANALYTICS_EXPORT_TOKEN: z.string().min(32, 'ANALYTICS_EXPORT_TOKEN must be at least 32 characters').optional(),
   // Days an analytics event is kept here after it happened (the data platform keeps its own copy).
@@ -237,6 +250,19 @@ export const config = {
       .map((p) => ({ name: p.slice(0, p.indexOf(':')), token: p.slice(p.indexOf(':') + 1) })),
     retentionDays: envVars.EVENT_RETENTION_DAYS,
     contractsDir: envVars.CONTRACTS_DIR,
+  },
+  metrics: {
+    token: envVars.METRICS_TOKEN,
+  },
+  apiRateLimitPerMinute: envVars.API_RATE_LIMIT_PER_MINUTE,
+  aiBreaker: {
+    minCalls: envVars.AI_BREAKER_MIN_CALLS,
+    failureRate: envVars.AI_BREAKER_FAILURE_RATE,
+    windowMs: envVars.AI_BREAKER_WINDOW_SECONDS * 1000,
+    openMs: envVars.AI_BREAKER_OPEN_SECONDS * 1000,
+  },
+  securityMonitor: {
+    intervalSeconds: envVars.SECURITY_MONITOR_INTERVAL_SECONDS,
   },
   analytics: {
     exportToken: envVars.ANALYTICS_EXPORT_TOKEN,

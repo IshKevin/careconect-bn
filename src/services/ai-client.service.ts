@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import { db } from '../config/database';
 import { config } from '../config/env';
+import { recordAiCall, setAiBreaker } from './metrics.service';
 import { logger } from '../config/logger';
 import { aiRuns, type AiCapability } from '../db/schemas/intake';
 import { getSettings } from './settings.service';
@@ -82,6 +83,43 @@ export type AiCallOutcome<C extends AiCapability> =
   | { ok: true; runId: string; result: ResultOf<C>; trace: z.infer<typeof traceSchema>; code?: undefined }
   | { ok: false; runId: string | null; code: string; result?: undefined };
 
+// ---------------------------------------------------------------- circuit breaker (IN08)
+// When most recent calls to a capability fail, stop calling it for a while so patients are not kept
+// waiting: the intake switches to the fixed form, as for any AI failure (AI12). In memory, per process.
+const recent = new Map<string, { at: number; ok: boolean }[]>();
+const openUntil = new Map<string, number>();
+
+const noteResult = (capability: string, ok: boolean) => {
+  const { minCalls, failureRate, windowMs, openMs } = config.aiBreaker;
+  if (minCalls === 0) return;
+  const now = Date.now();
+  const calls = (recent.get(capability) ?? []).filter((c) => now - c.at <= windowMs);
+  calls.push({ at: now, ok });
+  recent.set(capability, calls.slice(-200));
+  const failed = calls.filter((c) => !c.ok).length;
+  if (calls.length >= minCalls && failed / calls.length >= failureRate && !breakerOpen(capability)) {
+    openUntil.set(capability, now + openMs);
+    recent.set(capability, []);
+    setAiBreaker(capability, true);
+    logger.error(`AI ${capability}: ${failed} of the last ${calls.length} calls failed. Skipping AI for ${Math.round(openMs / 1000)} s (fixed form).`);
+  }
+};
+
+export const breakerOpen = (capability: string) => {
+  const until = openUntil.get(capability);
+  if (!until) return false;
+  if (Date.now() < until) return true;
+  openUntil.delete(capability);
+  setAiBreaker(capability, false);
+  return false;
+};
+
+/** For tests. */
+export const resetAiBreaker = () => {
+  recent.clear();
+  openUntil.clear();
+};
+
 /** Whether the backend may call this capability at all (configured and not switched off). */
 export const aiCapabilityAvailable = async (capability: AiCapability): Promise<boolean> => {
   if (!config.ai.serviceUrl || !config.ai.serviceToken) return false;
@@ -100,7 +138,14 @@ export const callAi = async <C extends AiCapability>(
    */
   check?: (result: ResultOf<C>) => { result: ResultOf<C>; removed: number } | null,
 ): Promise<AiCallOutcome<C>> => {
-  if (!(await aiCapabilityAvailable(capability))) return { ok: false, runId: null, code: 'DISABLED' };
+  if (!(await aiCapabilityAvailable(capability))) {
+    recordAiCall(capability, 'disabled');
+    return { ok: false, runId: null, code: 'DISABLED' };
+  }
+  if (breakerOpen(capability)) {
+    recordAiCall(capability, 'degraded');
+    return { ok: false, runId: null, code: 'DEGRADED' };
+  }
 
   const requestId = randomUUID();
   const started = Date.now();
@@ -126,6 +171,9 @@ export const callAi = async <C extends AiCapability>(
   };
   const fail = async (code: string, extra: Partial<typeof aiRuns.$inferInsert> = {}): Promise<AiCallOutcome<C>> => {
     logger.warn(`AI ${capability} call failed: ${code} (request ${requestId})`);
+    const outcome = code === 'TIMEOUT' ? 'timeout' : code === 'CONTRACT_MISMATCH' || code === 'INVALID_OUTPUT' ? 'invalid_output' : 'error';
+    recordAiCall(capability, outcome, code === 'UNREACHABLE' ? undefined : (Date.now() - started) / 1000);
+    noteResult(capability, false);
     return { ok: false, runId: await record({ status: 'failed', errorCode: code, ...extra }), code };
   };
 
@@ -183,6 +231,8 @@ export const callAi = async <C extends AiCapability>(
     rejectedItems: trace.rejectedItems + removed,
     output: result,
   });
+  recordAiCall(capability, 'ok', (Date.now() - started) / 1000);
+  noteResult(capability, true);
   if (!runId) return { ok: false, runId: null, code: 'NOT_RECORDED' };
   return { ok: true, runId, result, trace };
 };

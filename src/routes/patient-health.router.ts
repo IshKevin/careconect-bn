@@ -124,6 +124,7 @@ const measurementSchema = z
     unit: z.string().min(1).max(20),
     measuredAt: z.string().datetime({ offset: true }),
     notes: z.string().trim().max(500).optional(),
+    clientRecordId: uuid.optional(),
   })
   .strict();
 const measurementQuery = (req: Request) => ({
@@ -148,6 +149,7 @@ const checkinSchema = z
     trend: z.enum(TRENDS),
     warningSigns: z.array(z.string()).max(Object.keys(WARNING_SIGNS).length).optional(),
     notes: z.string().trim().max(1000).optional(),
+    clientRecordId: uuid.optional(),
   })
   .strict();
 router.get('/symptoms/warning-signs', requireAuth, handle(async () => Object.entries(WARNING_SIGNS).map(([key, label]) => ({ key, label }))));

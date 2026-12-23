@@ -274,3 +274,4 @@ export * from './clinical';
 export * from './facility-workspace';
 export * from './pharmacy-lab';
 export * from './platform-admin';
+export * from './security';

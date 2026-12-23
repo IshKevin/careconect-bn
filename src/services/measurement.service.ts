@@ -1,7 +1,7 @@
 import { and, desc, eq, lt } from 'drizzle-orm';
 import { db } from '../config/database';
 import { patientMeasurements } from '../db/schemas';
-import { NotFoundError, ValidationError } from '../utils/errors';
+import { ConflictError, NotFoundError, ValidationError } from '../utils/errors';
 import { logger } from '../config/logger';
 import { evaluate, type Evaluation } from './rules-engine.service';
 import { patientProfile, raiseSignal, type PatientProfile } from './emergency.service';
@@ -99,6 +99,8 @@ export interface MeasurementInput {
   unit: string;
   measuredAt: string;
   notes?: string;
+  /** IN17: made on the phone; a repeat with the same ID returns the reading already saved. */
+  clientRecordId?: string;
 }
 
 /** Validates a reading and works out its flag. Exported for unit tests. */
@@ -136,6 +138,34 @@ export const assessMeasurement = (
   return { flag, canonicalValue, evaluation, facts };
 };
 
+// IN17: a create sent again with the same client record ID (an offline reading replayed after the
+// reply was lost) returns the row saved the first time. The rest of addMeasurement runs again on it;
+// raiseSignal is idempotent per reading, so no second emergency signal is made. A different reading
+// under the same ID is refused (409) rather than answered with the old one.
+const savedEarlier = async (patientUserId: string, input: MeasurementInput, measuredAt: Date) => {
+  const [row] = input.clientRecordId
+    ? await db
+        .select()
+        .from(patientMeasurements)
+        .where(and(eq(patientMeasurements.patientUserId, patientUserId), eq(patientMeasurements.clientRecordId, input.clientRecordId)))
+        .limit(1)
+    : [];
+  // Stored with two decimals.
+  const same = (stored: string | null, sent: number | undefined) =>
+    stored === null ? sent === undefined : sent !== undefined && Math.abs(Number(stored) - sent) < 0.006;
+  if (
+    !row ||
+    row.type !== input.type ||
+    row.unit !== input.unit ||
+    row.measuredAt.getTime() !== measuredAt.getTime() ||
+    !same(row.value, input.value) ||
+    !same(row.value2, input.value2)
+  ) {
+    throw new ConflictError('A different reading was already saved with this record ID.');
+  }
+  return row;
+};
+
 const MAX_FUTURE_MS = 10 * 60_000;
 const MAX_AGE_MS = 5 * 365 * 86_400_000;
 
@@ -150,7 +180,7 @@ export const addMeasurement = async (
   if (measuredAt.getTime() < Date.now() - MAX_AGE_MS) throw new ValidationError('Readings older than 5 years cannot be added');
 
   const { flag, evaluation, facts } = assessMeasurement(input, await patientProfile(patientUserId));
-  const [created] = await db
+  const [inserted] = await db
     .insert(patientMeasurements)
     .values({
       patientUserId,
@@ -163,8 +193,11 @@ export const addMeasurement = async (
       source: recordedBy.source,
       recordedBy: recordedBy.userId,
       notes: input.notes || null,
+      clientRecordId: input.clientRecordId ?? null,
     })
+    .onConflictDoNothing()
     .returning();
+  const created = inserted ?? (await savedEarlier(patientUserId, input, measuredAt));
 
   // EM05: a dangerous reading opens (or joins) an emergency case for responders to review.
   let emergencyCaseId: string | null = null;

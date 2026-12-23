@@ -11,6 +11,13 @@ import { z, ZodIssue } from 'zod';
 import { logger } from '../config/logger';
 import { finishAuditEvent, recordAuditEvent } from '../services/audit.service';
 import { maskEmail } from '../services/delivery-ledger';
+import { createHmac } from 'crypto';
+import { config } from '../config/env';
+
+// IN09: lets security monitoring tell how many different accounts one address tried, without
+// storing the addresses. Keyed, so it cannot be reversed by hashing guesses.
+const attemptKey = (email: string) =>
+  createHmac('sha256', `${config.jwt.secret}:attempted-email`).update(email.trim().toLowerCase()).digest('hex').slice(0, 24);
 
 // Define the expected error shape for validation errors
 interface ValidationErrorItem {
@@ -64,7 +71,7 @@ export class AuthController {
       } catch (loginError) {
         // Failed sign-ins are security events (PF17). The attempted address is kept, never the password.
         if (isAppError(loginError)) {
-          await this.recordAuthActivity(req, undefined, loginError.statusCode, { attemptedEmail: maskEmail(data.email.trim().toLowerCase()) });
+          await this.recordAuthActivity(req, undefined, loginError.statusCode, { attemptedEmail: maskEmail(data.email.trim().toLowerCase()), attemptedEmailKey: attemptKey(data.email) });
         }
         throw loginError;
       }

@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, text, timestamp, boolean, numeric, smallint, integer, date, jsonb, unique } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, text, timestamp, boolean, numeric, smallint, integer, date, jsonb, unique, uniqueIndex } from 'drizzle-orm/pg-core';
 import { users } from './users';
 import { doctors } from './doctors';
 
@@ -52,8 +52,10 @@ export const patientMeasurements = pgTable('patient_measurements', {
   source: varchar('source', { length: 20 }).notNull().default('patient'),
   recordedBy: uuid('recorded_by').references(() => users.userId, { onDelete: 'set null' }),
   notes: text('notes'),
+  // IN17: made on the phone for a record created offline; a repeat with the same ID is not saved twice.
+  clientRecordId: uuid('client_record_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [uniqueIndex('patient_measurements_client_record_unique').on(t.patientUserId, t.clientRecordId)]);
 
 export type PatientMeasurement = typeof patientMeasurements.$inferSelect;
 
@@ -67,8 +69,10 @@ export const patientSymptomCheckins = pgTable('patient_symptom_checkins', {
   trend: varchar('trend', { length: 20 }).notNull(),
   warningSigns: jsonb('warning_signs').$type<string[]>().notNull().default([]),
   notes: text('notes'),
+  // IN17: see patientMeasurements.clientRecordId.
+  clientRecordId: uuid('client_record_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [uniqueIndex('patient_symptom_checkins_client_record_unique').on(t.patientUserId, t.clientRecordId)]);
 
 export type PatientSymptomCheckin = typeof patientSymptomCheckins.$inferSelect;
 

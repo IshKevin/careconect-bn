@@ -6,6 +6,8 @@ import { emergencyNotifications, serviceAlerts, users } from '../db/schemas';
 import { releaseOverview } from './clinical-release.service';
 import { emailSendStats, emailService } from './email.service';
 import { workerHeartbeats } from './worker-heartbeat';
+import { recordCheckStates } from './metrics.service';
+import { breakerOpen } from './ai-client.service';
 
 /**
  * AD13: service health. Each check answers ok / degraded / down, or says it is not set up
@@ -148,8 +150,16 @@ export const runChecks = async (): Promise<CheckResult[]> => {
     checkClinicalContent().catch((e): CheckResult => ({ key: 'clinical_content', label: 'Clinical content', state: 'degraded', detail: `Check failed: ${e instanceof Error ? e.message : e}` })),
     checkNotifications().catch((e): CheckResult => ({ key: 'notifications', label: 'Message delivery', state: 'degraded', detail: `Check failed: ${e instanceof Error ? e.message : e}` })),
   ]);
-  return [...settled, ...checkWorkers()];
+  const all = [...settled, ...checkWorkers(), ...aiBreakerChecks()];
+  recordCheckStates(all.map((c) => ({ name: c.key, state: c.state })));
+  return all;
 };
+
+// IN08: while the AI circuit breaker is open, intakes run as fixed forms; show it as degraded.
+const aiBreakerChecks = (): CheckResult[] =>
+  (['extract', 'interview', 'summary'] as const)
+    .filter((capability) => breakerOpen(capability))
+    .map((capability) => ({ key: `ai_breaker_${capability}`, label: `AI ${capability}`, state: 'degraded' as const, detail: 'Most recent calls failed; AI is skipped for now and intakes use the fixed form' }));
 
 export const listAlerts = async (status?: 'firing' | 'resolved', limit = 50) =>
   db
