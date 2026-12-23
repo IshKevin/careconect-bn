@@ -5,6 +5,7 @@ import { beat, registerWorker } from './worker-heartbeat';
 import { appointments, doctors, patientPreferences, patients, userProfiles, users } from '../db/schemas';
 import type { EmailTemplateName } from './email.service';
 import { notify } from './notify.service';
+import { defineRecurring } from './jobs.service';
 
 // PC03/PC04, NT07: appointment notices (in the app, and by email, SMS or push as the patient chose).
 // They say who and when, never why. On lock screens and in SMS only the date and time appear
@@ -130,24 +131,13 @@ export const sendDueReminders = async (now = new Date()) => {
   return { checked: candidates.length, sent };
 };
 
-let timer: NodeJS.Timeout | null = null;
 
 /** Started from index.ts. REMINDER_INTERVAL_MINUTES=0 turns the worker off. */
 export const startReminderWorker = (intervalMinutes: number) => {
-  if (timer || intervalMinutes <= 0) return;
-  registerWorker('appointment-reminders', intervalMinutes * 60_000);
-  const run = () =>
-    sendDueReminders()
-      .then((result) => {
-        beat('appointment-reminders', true);
-        if (result.sent) logger.info(`Appointment reminders sent: ${result.sent}`);
-      })
-      .catch((error) => {
-        const message = error instanceof Error ? error.message : String(error);
-        beat('appointment-reminders', false, message);
-        logger.error('Reminder run failed', { error: message });
-      });
-  timer = setInterval(run, intervalMinutes * 60_000);
-  timer.unref();
-  setTimeout(run, 30_000).unref();
+  // PF21: runs as a background job (BullMQ when Redis is configured).
+  defineRecurring('appointment-reminders', intervalMinutes * 60_000, async () => {
+    const result = await sendDueReminders();
+    if (result.sent) logger.info(`Appointment reminders sent: ${result.sent}`);
+    return result;
+  }, { firstDelayMs: 30_000 });
 };

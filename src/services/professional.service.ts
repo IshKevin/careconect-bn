@@ -11,6 +11,7 @@ import {
   type CredentialKind,
 } from '../db/schemas';
 import { AuthorizationError, ConflictError, NotFoundError, ValidationError, isUniqueViolation } from '../utils/errors';
+import { filesById } from './file.service';
 
 // Section 8.1: who is a verified professional, and who is on a patient's care team.
 //
@@ -196,7 +197,13 @@ export const myProfessionalProfile = async (user: { userId: string; userType: st
     .from(profileChangeRequests)
     .where(and(eq(profileChangeRequests.userId, user.userId), eq(profileChangeRequests.status, 'pending')))
     .limit(1);
-  return { ...status, doctor: doctor ?? null, credentials, pendingChange: pending ?? null };
+  const docs = await filesById(credentials.map((c) => c.documentFileId));
+  return {
+    ...status,
+    doctor: doctor ?? null,
+    credentials: credentials.map((c) => ({ ...c, document: c.documentFileId ? docs.get(c.documentFileId) ?? null : null })),
+    pendingChange: pending ?? null,
+  };
 };
 
 export const listCredentialsForReview = async (filter: { status?: 'pending' | 'all' }) => {
@@ -214,7 +221,15 @@ export const listCredentialsForReview = async (filter: { status?: 'pending' | 'a
     .where(filter.status === 'all' ? undefined : eq(professionalCredentials.status, 'pending'))
     .orderBy(asc(professionalCredentials.submittedAt))
     .limit(200);
-  return rows.map(({ c, ...who }) => ({ ...c, name: [who.firstName, who.lastName].filter(Boolean).join(' '), email: who.email, userType: who.userType }));
+  const docs = await filesById(rows.map(({ c }) => c.documentFileId));
+  return rows.map(({ c, ...who }) => ({
+    ...c,
+    name: [who.firstName, who.lastName].filter(Boolean).join(' '),
+    email: who.email,
+    userType: who.userType,
+    // PF18: a copy of the licence the holder attached, for the reviewer to open.
+    document: c.documentFileId ? docs.get(c.documentFileId) ?? null : null,
+  }));
 };
 
 /**

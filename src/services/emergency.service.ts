@@ -32,6 +32,7 @@ import { ageBandFor } from './clinical-content.service';
 import { evaluate, higher, type Evaluation, type Facts } from './rules-engine.service';
 import { assertDispatchConfirmed, caseDispatches, patientDispatchView } from './dispatch.service';
 import { webLink } from './site-url';
+import { defineRecurring } from './jobs.service';
 
 // Section 7: emergency cases.
 //
@@ -465,25 +466,15 @@ export const escalateDueCases = async (): Promise<{ escalated: number; flagged: 
   return { escalated, flagged };
 };
 
-let timer: NodeJS.Timeout | null = null;
 
 /** Started from index.ts. ESCALATION_INTERVAL_SECONDS=0 turns the worker off. */
 export const startEscalationWorker = (intervalSeconds: number) => {
-  if (timer || intervalSeconds <= 0) return;
-  registerWorker('emergency-escalation', intervalSeconds * 1000);
-  const run = () =>
-    escalateDueCases()
-      .then((r) => {
-        beat('emergency-escalation', true);
-        if (r.escalated || r.flagged) logger.warn('Emergency escalation run', r);
-      })
-      .catch((error) => {
-        const message = error instanceof Error ? error.message : String(error);
-        beat('emergency-escalation', false, message);
-        logger.error('Emergency escalation run failed', { error: message });
-      });
-  timer = setInterval(run, intervalSeconds * 1000);
-  timer.unref();
+  // PF21: runs as a background job. Each case is claimed with a conditional update.
+  defineRecurring('emergency-escalation', intervalSeconds * 1000, async () => {
+    const r = await escalateDueCases();
+    if (r.escalated || r.flagged) logger.warn('Emergency escalation run', r);
+    return r;
+  }, { firstDelayMs: 10_000 });
 };
 
 // ---------------------------------------------------------------------------

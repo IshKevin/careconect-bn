@@ -27,6 +27,7 @@ import { assertFacilityRole, FacilityActor, getEffectiveMembership, getFacilityO
 import { assertLicensedOperational, kigaliToday } from './facility-registry.service';
 import { notifyFacilityRoles, notifyUsers } from './facility-notification.service';
 import { assertVerified, hasVerifiedLicence, nameOf } from './professional.service';
+import { filesById } from './file.service';
 
 // Section 10, laboratory (LAB01-LAB08).
 //
@@ -39,14 +40,14 @@ const LAB_STAFF: MembershipRole[] = ['lab_technician', 'staff', 'facility_admin'
 const RESULT_ROLES: MembershipRole[] = ['lab_technician', 'facility_admin'];
 const CATALOGUE_ROLES: MembershipRole[] = ['lab_technician', 'facility_admin'];
 
-const labMember = async (actor: FacilityActor, facilityId: string, roles: MembershipRole[] = LAB_STAFF) => {
+export const labMember = async (actor: FacilityActor, facilityId: string, roles: MembershipRole[] = LAB_STAFF) => {
   const context = await assertFacilityRole(actor, facilityId, roles);
   if (context.facility.facilityType !== 'laboratory') throw new ValidationError(`${context.facility.name} is not a laboratory`);
   return context;
 };
 
 /** LAB05/LAB06: entering and releasing results need a laboratory role here and a verified laboratory licence. */
-const assertResultAuthor = async (actor: FacilityActor, facilityId: string) => {
+export const assertResultAuthor = async (actor: FacilityActor, facilityId: string) => {
   const context = await getFacilityOrThrow(facilityId);
   if (context.facility.facilityType !== 'laboratory') throw new ValidationError(`${context.facility.name} is not a laboratory`);
   const membership = await getEffectiveMembership(actor.userId, facilityId);
@@ -199,7 +200,7 @@ export const reviewLabTest = async (actor: FacilityActor, testId: string, decisi
     kind: decision === 'approve' ? 'lab_test_approved' : 'lab_test_rejected',
     title: decision === 'approve' ? `Test ${test.code} approved` : `Test ${test.code} not approved`,
     body: decision === 'approve' ? `${test.name} can now be ordered.` : `${test.name} was not approved: ${note?.trim()}`,
-    path: `/laboratory/${test.facilityId}/tests`,
+    path: `/facility/${test.facilityId}/lab-tests`,
   }, CATALOGUE_ROLES);
   return row;
 };
@@ -284,7 +285,7 @@ export const orderLabTests = async (actor: FacilityActor, input: LabOrderInput) 
     kind: 'lab_order_received',
     title: order.priority === 'urgent' ? 'New urgent lab order' : 'New lab order',
     body: `${tests.length} test(s) ordered.`,
-    path: `/laboratory/${input.facilityId}/orders/${order.orderId}`,
+    path: `/facility/${input.facilityId}/lab-orders/${order.orderId}`,
   }, LAB_STAFF);
   void notifyUsers(input.facilityId, [input.patientUserId], {
     kind: 'lab_order_created',
@@ -301,7 +302,7 @@ export const cancelLabOrder = async (actor: FacilityActor, orderId: string, reas
   if (!order || order.orderedBy !== actor.userId) throw new NotFoundError('Lab order');
   if (!reason?.trim()) throw new ValidationError('Say why the order is cancelled');
   const row = await setOrderStatus(order, ['sent', 'accepted'], 'cancelled', { decisionReason: reason.trim(), decidedBy: actor.userId });
-  void notifyFacilityRoles(order.facilityId, { kind: 'lab_order_cancelled', title: 'A lab order was cancelled', body: 'The ordering doctor cancelled an order.', path: `/laboratory/${order.facilityId}/orders/${orderId}` }, LAB_STAFF);
+  void notifyFacilityRoles(order.facilityId, { kind: 'lab_order_cancelled', title: 'A lab order was cancelled', body: 'The ordering doctor cancelled an order.', path: `/facility/${order.facilityId}/lab-orders/${orderId}` }, LAB_STAFF);
   return row;
 };
 
@@ -345,6 +346,7 @@ const presentOrder = async (order: LabOrder, opts: { releasedOnly: boolean }) =>
         ))
         .orderBy(desc(labResults.version))
     : [];
+  const attachments = await filesById(results.map((r) => r.attachmentFileId));
   const people = new Map<string, string>();
   for (const userId of new Set([order.orderedBy, ...results.flatMap((r) => [r.enteredBy, r.releasedBy]).filter(Boolean)])) {
     people.set(userId, await nameOf(userId));
@@ -364,6 +366,8 @@ const presentOrder = async (order: LabOrder, opts: { releasedOnly: boolean }) =>
     enteredAt: r.enteredAt,
     releasedBy: r.releasedBy ? { userId: r.releasedBy, name: people.get(r.releasedBy) } : null,
     releasedAt: r.releasedAt,
+    // PF18: the laboratory's report file, if one was attached (download through /results/:id/file).
+    attachment: r.attachmentFileId ? attachments.get(r.attachmentFileId) ?? null : null,
   });
   return {
     orderId: order.orderId,

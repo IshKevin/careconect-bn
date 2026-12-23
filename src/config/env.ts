@@ -117,6 +117,25 @@ const envSchema = z.object({
   MONITOR_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(120),
   INTAKES_PER_PATIENT_PER_DAY: z.coerce.number().int().min(1).max(100).default(10),
 
+  // PF18: file storage in S3-compatible object storage (SeaweedFS in isanomed-infra). 'none' refuses
+  // uploads with a clear message; production requires 's3'.
+  STORAGE_DRIVER: z.enum(['none', 's3']).default('none'),
+  S3_ENDPOINT: z.string().url().optional(),
+  S3_REGION: z.string().default('us-east-1'),
+  S3_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9.-]{2,62}$/, 'S3_BUCKET must be a valid bucket name').default('isanomed-files'),
+  S3_ACCESS_KEY_ID: z.string().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().optional(),
+  S3_FORCE_PATH_STYLE: z.enum(['true', 'false']).default('true'),
+  FILE_MAX_MB: z.coerce.number().int().min(1).max(50).default(10),
+  // Malware scanning of uploads with ClamAV (clamd). 'none' is refused in production.
+  FILE_SCAN: z.enum(['none', 'clamav']).default('none'),
+  CLAMAV_HOST: z.string().default('localhost'),
+  CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
+  CLAMAV_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300000).default(60000),
+  // PF21: background jobs (BullMQ on Redis). Unset: jobs run on in-process timers (development only).
+  REDIS_URL: z.string().optional(),
+  JOB_QUEUE_PREFIX: z.string().regex(/^[a-z0-9-]+$/).default('isanomed'),
+
   // Resend (https://resend.com)
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM_ADDRESS: z.string().default('IsanoMed <no-reply@isanomed.org>'),
@@ -157,6 +176,15 @@ if (parsed.NODE_ENV === 'production') {
   if (internalIce) {
     console.warn('VIDEO_STUN_URLS / VIDEO_TURN_URLS point at coturn/localhost, which browsers cannot reach. Use the public host of the TURN server.');
   }
+}
+
+if (parsed.NODE_ENV === 'production') {
+  if (parsed.STORAGE_DRIVER !== 's3') throw new Error('Production needs STORAGE_DRIVER=s3 (file storage)');
+  if (parsed.FILE_SCAN !== 'clamav') throw new Error('Production needs FILE_SCAN=clamav: uploads must be scanned for malware');
+  if (!parsed.REDIS_URL) throw new Error('Production needs REDIS_URL (background jobs)');
+}
+if (parsed.STORAGE_DRIVER === 's3' && (!parsed.S3_ENDPOINT || !parsed.S3_ACCESS_KEY_ID || !parsed.S3_SECRET_ACCESS_KEY)) {
+  throw new Error('STORAGE_DRIVER=s3 needs S3_ENDPOINT, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY');
 }
 
 if (parsed.SMS_PROVIDER === 'log' && parsed.NODE_ENV === 'production') {
@@ -221,6 +249,24 @@ export const config = {
   encryption: {
     key: envVars.ENCRYPTION_KEY,
     saltRounds: envVars.HASH_SALT_ROUNDS,
+  },
+
+  storage: {
+    driver: envVars.STORAGE_DRIVER,
+    endpoint: envVars.S3_ENDPOINT,
+    region: envVars.S3_REGION,
+    bucket: envVars.S3_BUCKET,
+    accessKeyId: envVars.S3_ACCESS_KEY_ID,
+    secretAccessKey: envVars.S3_SECRET_ACCESS_KEY,
+    forcePathStyle: envVars.S3_FORCE_PATH_STYLE === 'true',
+    maxBytes: envVars.FILE_MAX_MB * 1024 * 1024,
+    scan: envVars.FILE_SCAN,
+    clamav: { host: envVars.CLAMAV_HOST, port: envVars.CLAMAV_PORT, timeoutMs: envVars.CLAMAV_TIMEOUT_MS },
+  },
+
+  jobs: {
+    redisUrl: envVars.REDIS_URL,
+    prefix: envVars.JOB_QUEUE_PREFIX,
   },
 
   rwanda: {

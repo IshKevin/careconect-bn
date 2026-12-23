@@ -213,5 +213,7 @@ export const labResults = pgTable('lab_results', {
   enteredAt: timestamp('entered_at', { withTimezone: true }).notNull().defaultNow(),
   releasedBy: uuid('released_by'),
   releasedAt: timestamp('released_at', { withTimezone: true }),
+  // PF18: the laboratory's report file for this version, if any.
+  attachmentFileId: uuid('attachment_file_id'),
 });
 export type LabResult = typeof labResults.$inferSelect;

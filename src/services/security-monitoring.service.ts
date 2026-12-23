@@ -14,6 +14,7 @@ import { notify } from './notify.service';
 import { beat, registerWorker } from './worker-heartbeat';
 import { ConflictError, NotFoundError } from '../utils/errors';
 import { webLink } from './site-url';
+import { defineRecurring } from './jobs.service';
 
 export const THRESHOLDS = {
   /** Failed sign-ins from one IP in WINDOW, across at least GUESS_ACCOUNTS different accounts. */
@@ -178,22 +179,9 @@ export const acknowledgeSecurityEvent = async (adminUserId: string, eventId: str
   throw new ConflictError('This security event is already acknowledged');
 };
 
-let timer: NodeJS.Timeout | null = null;
 
 /** Started from index.ts. SECURITY_MONITOR_INTERVAL_SECONDS=0 turns it off. */
 export const startSecurityMonitor = (intervalSeconds: number) => {
-  if (timer || intervalSeconds <= 0) return;
-  registerWorker('security-monitor', intervalSeconds * 1000);
-  const tick = async () => {
-    try {
-      await runSecurityChecks();
-      beat('security-monitor', true);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      beat('security-monitor', false, message);
-      logger.error(`Security monitor failed: ${message}`);
-    }
-  };
-  timer = setInterval(() => void tick(), intervalSeconds * 1000);
-  timer.unref();
+  // PF21: runs as a background job.
+  defineRecurring('security-monitor', intervalSeconds * 1000, () => runSecurityChecks());
 };

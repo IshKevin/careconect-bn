@@ -32,6 +32,7 @@ import { careCoordinationRouter } from './care-coordination.router';
 import { fhirRouter } from './fhir.router';
 import { notificationsRouter } from './notifications.router';
 import { authRateLimit } from '../middleware/rateLimit';
+import { filesRouter } from './files.router';
 
 const router = Router();
 
@@ -57,6 +58,7 @@ router.use(`/api/${config.apiVersion}/incidents`, incidentRouter);
 router.use(`/api/${config.apiVersion}`, careCoordinationRouter);
 router.use(`/api/${config.apiVersion}/fhir`, fhirRouter);
 router.use(`/api/${config.apiVersion}`, notificationsRouter);
+router.use(`/api/${config.apiVersion}`, filesRouter);
 router.use(`/api/${config.apiVersion}/emergency-contacts`, authRateLimit, emergencyContactPublicRouter);
 router.use(`/api/${config.apiVersion}/public`, publicRouter);
 router.use(`/api/${config.apiVersion}/doctors`, doctorRouter);

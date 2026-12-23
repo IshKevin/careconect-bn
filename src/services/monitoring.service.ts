@@ -9,6 +9,10 @@ import { workerHeartbeats } from './worker-heartbeat';
 import { recordCheckStates } from './metrics.service';
 import { breakerOpen } from './ai-client.service';
 import { webLink } from './site-url';
+import { defineRecurring } from './jobs.service';
+import { checkObjectStore } from './storage/object-store';
+import { pingScanner } from './storage/malware-scan';
+import { checkJobBackend, failedJobCount, usingRedis } from './jobs.service';
 
 /**
  * AD13: service health. Each check answers ok / degraded / down, or says it is not set up
@@ -143,6 +147,26 @@ const checkNotifications = async (): Promise<CheckResult> => {
   return { key: 'notifications', label: 'Message delivery', state: 'ok', detail: 'No undelivered urgent messages', data };
 };
 
+// PF18 / PF21: file storage, the malware scanner and the job queue.
+const checkFileStorage = async (): Promise<CheckResult> => {
+  if (config.storage.driver !== 's3') return { key: 'file_storage', label: 'File storage', state: 'not_configured', detail: 'STORAGE_DRIVER is not s3; uploads are refused' };
+  const store = await checkObjectStore();
+  if (!store.ok) return { key: 'file_storage', label: 'File storage', state: 'down', detail: `Object storage not reachable (${store.detail})` };
+  if (config.storage.scan !== 'clamav') return { key: 'file_storage', label: 'File storage', state: 'degraded', detail: 'Uploads are not scanned for malware (FILE_SCAN=none)' };
+  const scanner = await pingScanner();
+  if (!scanner.ok) return { key: 'file_storage', label: 'File storage', state: 'degraded', detail: `Malware scanner not answering (${scanner.detail}); new uploads wait to be checked` };
+  return { key: 'file_storage', label: 'File storage', state: 'ok', detail: 'Storage and malware scanner answering' };
+};
+
+const checkJobs = async (): Promise<CheckResult> => {
+  if (!usingRedis()) return { key: 'background_jobs', label: 'Background jobs', state: 'not_configured', detail: 'REDIS_URL is not set; jobs run on in-process timers' };
+  const backend = await checkJobBackend();
+  if (!backend.ok) return { key: 'background_jobs', label: 'Background jobs', state: 'down', detail: `Redis not answering (${backend.detail})` };
+  const failed = await failedJobCount();
+  if (failed > 0) return { key: 'background_jobs', label: 'Background jobs', state: 'degraded', detail: `${failed} failed job(s) waiting for an admin to retry or dismiss`, data: { failed } };
+  return { key: 'background_jobs', label: 'Background jobs', state: 'ok', detail: 'Queue answering, no failed jobs' };
+};
+
 export const runChecks = async (): Promise<CheckResult[]> => {
   const settled = await Promise.all([
     checkDatabase(),
@@ -150,6 +174,8 @@ export const runChecks = async (): Promise<CheckResult[]> => {
     checkEmail().catch((e): CheckResult => ({ key: 'email', label: 'Email sending', state: 'degraded', detail: `Check failed: ${e instanceof Error ? e.message : e}` })),
     checkClinicalContent().catch((e): CheckResult => ({ key: 'clinical_content', label: 'Clinical content', state: 'degraded', detail: `Check failed: ${e instanceof Error ? e.message : e}` })),
     checkNotifications().catch((e): CheckResult => ({ key: 'notifications', label: 'Message delivery', state: 'degraded', detail: `Check failed: ${e instanceof Error ? e.message : e}` })),
+    checkFileStorage().catch((e): CheckResult => ({ key: 'file_storage', label: 'File storage', state: 'degraded', detail: `Check failed: ${e instanceof Error ? e.message : e}` })),
+    checkJobs().catch((e): CheckResult => ({ key: 'background_jobs', label: 'Background jobs', state: 'degraded', detail: `Check failed: ${e instanceof Error ? e.message : e}` })),
   ]);
   const all = [...settled, ...checkWorkers(), ...aiBreakerChecks()];
   recordCheckStates(all.map((c) => ({ name: c.key, state: c.state })));
@@ -234,16 +260,13 @@ export const evaluateAlerts = async () => {
   return { opened, resolved, checks: checks.length };
 };
 
-let timer: NodeJS.Timeout | null = null;
 
 /** Started from index.ts. MONITOR_INTERVAL_SECONDS=0 turns the alert worker off. */
 export const startMonitorWorker = (intervalSeconds: number) => {
-  if (timer || intervalSeconds <= 0) return;
-  const run = () =>
-    evaluateAlerts()
-      .then((r) => (r.opened || r.resolved) && logger.info('Monitoring run', r))
-      .catch((error) => logger.error('Monitoring run failed', { error: error instanceof Error ? error.message : String(error) }));
-  timer = setInterval(run, intervalSeconds * 1000);
-  timer.unref();
-  setTimeout(run, 15_000).unref();
+  // PF21: runs as a background job.
+  defineRecurring('service-monitor', intervalSeconds * 1000, async () => {
+    const r = await evaluateAlerts();
+    if (r.opened || r.resolved) logger.info('Monitoring run', r);
+    return r;
+  }, { firstDelayMs: 15_000 });
 };

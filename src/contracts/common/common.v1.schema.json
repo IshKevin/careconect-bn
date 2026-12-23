@@ -172,6 +172,53 @@
           "$ref": "#/$defs/ResponseMetadata"
         }
       }
+    },
+    "StoredFile": {
+      "description": "A stored file as shown to people allowed to see it (PF18). The contents are downloaded from the endpoint of the record it belongs to, only once scanStatus is clean (or not_scanned where scanning is off outside production).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fileId",
+        "name",
+        "contentType",
+        "sizeBytes",
+        "scanStatus",
+        "createdAt"
+      ],
+      "properties": {
+        "fileId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "contentType": {
+          "enum": [
+            "application/pdf",
+            "image/jpeg",
+            "image/png"
+          ]
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "scanStatus": {
+          "enum": [
+            "pending",
+            "clean",
+            "infected",
+            "error",
+            "not_scanned"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
     }
   }
 }

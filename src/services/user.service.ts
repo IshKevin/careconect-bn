@@ -21,6 +21,7 @@ import { config } from '../config/env';
 import { v4 as uuidv4 } from 'uuid';
 import { revokeAllUserSessions } from './session.service';
 import { emailMatches, normalizeEmail } from './auth.service';
+import { deleteObjects, fileObjectKeysOfSubject } from './file.service';
 
 /** The signed-in admin performing a user-management action. */
 export interface Actor {
@@ -678,8 +679,11 @@ export class UserService {
   async deleteUser(actor: Actor, userId: string): Promise<void> {
     await this.assertCanManage(actor, userId);
 
-    // Delete user (cascading will handle profile and sessions)
+    // PF18: the person's stored files (documents, licence copies, lab reports about them) go too.
+    const objectKeys = await fileObjectKeysOfSubject(userId);
+    // Delete user (cascading will handle profile and sessions, and the file records)
     await db.delete(users).where(eq(users.userId, userId));
+    await deleteObjects(objectKeys);
   }
 
   // Get user by user type

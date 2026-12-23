@@ -21,6 +21,7 @@ import {
   type NotificationTemplate,
 } from './notification-templates';
 import { webLink } from './site-url';
+import { defineRecurring } from './jobs.service';
 
 // Section 14: the notification layer.
 //
@@ -552,21 +553,9 @@ export const runDispatcher = async () => {
   return { interrupted: interrupted.length, processed, outcomes, receipts, escalated: unescalated.length };
 };
 
-let timer: NodeJS.Timeout | null = null;
 export const startNotificationWorker = (intervalSeconds: number) => {
-  if (timer || intervalSeconds <= 0) return;
-  registerWorker('notifications', intervalSeconds * 1000);
-  const run = () =>
-    runDispatcher()
-      .then(() => beat('notifications', true))
-      .catch((error: unknown) => {
-        const message = (error as Error).message;
-        beat('notifications', false, message);
-        logger.error('Notification worker run failed', { error: message });
-      });
-  timer = setInterval(run, intervalSeconds * 1000);
-  timer.unref();
-  setTimeout(run, 5_000).unref();
+  // PF21: runs as a background job. Deliveries are claimed with a lease, so overlapping runs are safe.
+  defineRecurring('notifications', intervalSeconds * 1000, () => runDispatcher(), { firstDelayMs: 5_000 });
 };
 
 // ------------------------------------------------------------------ inbox

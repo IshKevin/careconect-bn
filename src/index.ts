@@ -8,7 +8,8 @@ import { attachVideoSignaling } from './realtime/video-signaling';
 import { runReconciliation } from './services/reconciliation.service';
 import { startMonitorWorker } from './services/monitoring.service';
 import { startSecurityMonitor } from './services/security-monitoring.service';
-import { beat, registerWorker } from './services/worker-heartbeat';
+import { defineRecurring, startJobs, stopJobs } from './services/jobs.service';
+import './services/file.service'; // defines the file scan job
 import { startReminderWorker } from './services/appointment-notify.service';
 import { startNotificationWorker } from './services/notify.service';
 import { startEscalationWorker } from './services/emergency.service';
@@ -49,19 +50,8 @@ const startServer = async (): Promise<void> => {
       });
     });
 
-    // PAY-07: scheduled reconciliation (off when RECONCILIATION_INTERVAL_HOURS=0).
-    if (config.reconciliation.intervalHours > 0) {
-      const everyMs = config.reconciliation.intervalHours * 60 * 60 * 1000;
-      registerWorker('payment-reconciliation', everyMs);
-      setInterval(() => {
-        runReconciliation('schedule')
-          .then(() => beat('payment-reconciliation', true))
-          .catch((error) => {
-            beat('payment-reconciliation', false, error instanceof Error ? error.message : String(error));
-            logger.error('Scheduled reconciliation failed', error);
-          });
-      }, everyMs).unref();
-    }
+    // PAY-07: scheduled reconciliation (off when RECONCILIATION_INTERVAL_HOURS=0). PF21: a background job.
+    defineRecurring('payment-reconciliation', config.reconciliation.intervalHours * 60 * 60 * 1000, () => runReconciliation('schedule'));
 
     // PC04: appointment reminders (off when REMINDER_INTERVAL_MINUTES=0).
     // Section 16.2: a contract that does not load stops the server here, not a request later.
@@ -73,6 +63,11 @@ const startServer = async (): Promise<void> => {
     startEscalationWorker(config.emergency.escalationIntervalSeconds);
     startMonitorWorker(config.monitoring.intervalSeconds);
     startSecurityMonitor(config.securityMonitor.intervalSeconds);
+    // PF21: start the job worker and schedules once every job is defined.
+    startJobs().catch((error) => {
+      logger.error('Background jobs did not start', { error: error instanceof Error ? error.message : String(error) });
+      process.exit(1);
+    });
 
     // Graceful shutdown handlers
     const gracefulShutdown = async (signal: string): Promise<void> => {
@@ -86,6 +81,7 @@ const startServer = async (): Promise<void> => {
         }
 
         try {
+          await stopJobs();
           // Close database connections
           logger.info('Closing database connections...');
           await closeConnection();

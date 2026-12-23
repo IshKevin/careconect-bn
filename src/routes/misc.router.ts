@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import * as MiscController from '../controllers/misc.controller';
-import { requireAuth, requireAdmin } from '../middleware/authMiddleware';
+import { requireAuth } from '../middleware/authMiddleware';
 import { featuresFor } from '../services/feature-flag.service';
 
 const router = Router();
@@ -14,7 +14,10 @@ router.get('/configuration', MiscController.getConfiguration);
 router.get('/features', requireAuth, (req, res, next) => {
   featuresFor(req.user!.userType).then((data) => res.json({ success: true, data }), next);
 });
-router.post('/upload-file', requireAuth, MiscController.uploadFile);
-router.post('/send-notification', requireAuth, requireAdmin, MiscController.sendNotification);
+// PF18: the old placeholder upload returned a made-up link and stored nothing. Files are uploaded
+// to the feature that owns them (patient documents, licences, lab results); see files.router.ts.
+router.post('/upload-file', requireAuth, (_req, res) => {
+  res.status(410).json({ success: false, error: { code: 'GONE', message: 'Upload files to the record they belong to (for example /patient/:userId/documents)' } });
+});
 
 export default router;

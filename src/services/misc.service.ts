@@ -1,3 +1,5 @@
+import { config } from '../config/env';
+import { ALLOWED_TYPES } from './storage/file-type';
 import { getSettings, publicSettings } from './settings.service';
 import { specialties } from '../db/schemas/doctors';
 
@@ -26,14 +28,11 @@ export const getConfig = async () => {
     return {
         appName: 'IsanoMed',
         ...publicSettings(await getSettings()),
-        uploads: { maxSizeMb: 10, allowedTypes: ['image/jpeg', 'image/png', 'application/pdf'] },
+        // PF18: what the server accepts, so apps can check before uploading.
+        uploads: {
+            enabled: config.storage.driver === 's3',
+            maxSizeMb: Math.round(config.storage.maxBytes / 1024 / 1024),
+            allowedTypes: [...ALLOWED_TYPES],
+        },
     };
-};
-
-export const upload = async (_file: any) => {
-    return { id: 'fake-upload-id', url: 'https://example.com/fake', uploadedAt: new Date().toISOString() };
-};
-
-export const notify = async (payload: { to: string; subject: string; message: string }) => {
-    return { id: 'fake-notification-id', delivered: true, to: payload.to };
 };

@@ -169,6 +169,20 @@
       "when": 1798900000000,
       "tag": "0023_security_events",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798990000000,
+      "tag": "0024_file_storage",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1799000000000,
+      "tag": "0025_fix_notice_links",
+      "breakpoints": true
     }
   ]
 }

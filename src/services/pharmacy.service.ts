@@ -115,7 +115,7 @@ const handedOver = async (tx: Tx, order: PharmacyOrder, row: PharmacyOrder) => {
 };
 
 const notifyPatient = (order: PharmacyOrder, kind: string, title: string, body: string) =>
-  notifyUsers(order.facilityId, [order.patientUserId], { kind, title, body, path: `/patient/pharmacy/orders/${order.orderId}` });
+  notifyUsers(order.facilityId, [order.patientUserId], { kind, title, body, path: '/patient/pharmacy-orders' });
 
 // ---------------------------------------------------------------------------
 // PH04: prescription checks
@@ -227,7 +227,7 @@ export const sendPrescription = async (patientUserId: string, input: SendPrescri
       kind: 'pharmacy_order_received',
       title: 'New prescription received',
       body: `A patient sent a prescription for ${input.fulfilment}.`,
-      path: `/pharmacy/${input.facilityId}/orders/${order.orderId}`,
+      path: `/facility/${input.facilityId}/pharmacy-orders/${order.orderId}`,
     }, ['pharmacist']);
     return presentForPatient(order);
   } catch (error) {
@@ -290,7 +290,7 @@ export const cancelMyPharmacyOrder = async (patientUserId: string, orderId: stri
     kind: 'pharmacy_order_cancelled',
     title: 'A patient cancelled an order',
     body: 'An order in your inbox was cancelled by the patient.',
-    path: `/pharmacy/${order.facilityId}/orders/${orderId}`,
+    path: `/facility/${order.facilityId}/pharmacy-orders/${orderId}`,
   }, ['pharmacist']);
   return presentForPatient(row);
 };
@@ -620,7 +620,7 @@ export const requestSubstitution = async (actor: FacilityActor, facilityId: stri
       kind: 'substitution_requested',
       title: 'A pharmacy asks to substitute a medicine',
       body: 'Open your substitution requests to approve or decline it.',
-      path: '/doctor/substitutions',
+      path: '/clinical/substitutions',
     });
     return row;
   } catch (error) {
@@ -693,7 +693,7 @@ export const decideSubstitution = async (actor: FacilityActor, requestId: string
     kind: 'substitution_decided',
     title: `Substitution ${input.decision}`,
     body: `The prescriber ${input.decision} a substitution request.`,
-    path: `/pharmacy/${row.order.facilityId}/orders/${row.order.orderId}`,
+    path: `/facility/${row.order.facilityId}/pharmacy-orders/${row.order.orderId}`,
   }, ['pharmacist']);
   return updated;
 };

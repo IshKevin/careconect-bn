@@ -11,6 +11,7 @@ import { db } from '../config/database';
 import { config } from '../config/env';
 import { logger } from '../config/logger';
 import { workerHeartbeats } from './worker-heartbeat';
+import { failedJobCount } from './jobs.service';
 
 export const registry = new client.Registry();
 client.collectDefaultMetrics({ register: registry });
@@ -84,6 +85,15 @@ const checkState = new client.Gauge({
   registers: [registry],
 });
 
+// PF18 / PF21.
+const filesByScan = new client.Gauge({
+  name: 'isanomed_files_scan_status',
+  help: 'Stored files (not deleted) by malware scan status. pending/error files cannot be downloaded yet.',
+  labelNames: ['status'] as const,
+  registers: [registry],
+});
+const jobsFailed = new client.Gauge({ name: 'isanomed_jobs_failed', help: 'Background jobs that failed for good and wait for an admin.', registers: [registry] });
+
 export const recordAiCall = (capability: string, outcome: AiOutcome, seconds?: number) => {
   aiTotal.inc({ capability, outcome });
   if (seconds !== undefined) aiDuration.observe({ capability }, seconds);
@@ -120,10 +130,15 @@ const collectLive = async () => {
     queueDepth.reset();
     for (const ch of ['email', 'sms', 'push']) for (const st of ['queued', 'sending', 'failed']) queueDepth.set({ channel: ch, status: st }, 0);
     for (const r of rows) queueDepth.set({ channel: r.channel, status: r.status }, r.n);
+    const files = (await db.execute(sql`
+      SELECT scan_status AS status, count(*)::int AS n FROM stored_files WHERE deleted_at IS NULL GROUP BY scan_status`)) as unknown as { status: string; n: number }[];
+    for (const st of ['pending', 'clean', 'infected', 'error', 'not_scanned']) filesByScan.set({ status: st }, 0);
+    for (const r of files) filesByScan.set({ status: r.status }, r.n);
   } catch (error) {
     dbUp.set(0);
     logger.warn(`Metrics: database check failed: ${error instanceof Error ? error.message : String(error)}`);
   }
+  jobsFailed.set(await failedJobCount().catch(() => 0));
   const now = Date.now();
   for (const w of workerHeartbeats()) {
     workerAge.set({ worker: w.name }, w.lastRunAt ? Math.round((now - w.lastRunAt) / 1000) : -1);

@@ -45,6 +45,7 @@ export const facilities = pgTable('facilities', {
   licenceIssuer: varchar('licence_issuer', { length: 200 }),
   licenceExpiresOn: date('licence_expires_on', { mode: 'string' }),
   licenceDocumentRef: varchar('licence_document_ref', { length: 300 }),
+  licenceFileId: uuid('licence_file_id'),
   offersCollection: boolean('offers_collection').notNull().default(true),
   offersDelivery: boolean('offers_delivery').notNull().default(false),
   deliveryDistricts: jsonb('delivery_districts').$type<string[]>(),

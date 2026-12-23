@@ -230,3 +230,9 @@ export class CustomError extends Error {
     this.name = 'CustomError';
   }
 }
+/** A dependency this feature needs (file storage, the scanner) is not set up or not reachable. */
+export class ServiceUnavailableError extends BaseError {
+  constructor(message: string, details?: unknown) {
+    super(message, StatusCodes.SERVICE_UNAVAILABLE, 'SERVICE_UNAVAILABLE', true, details);
+  }
+}

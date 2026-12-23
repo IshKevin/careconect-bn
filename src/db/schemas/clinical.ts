@@ -22,6 +22,8 @@ export const professionalCredentials = pgTable('professional_credentials', {
   reviewedBy: uuid('reviewed_by').references(() => users.userId),
   reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
   reviewNotes: varchar('review_notes', { length: 1000 }),
+  // PF18: the licence document an admin checks (stored_files).
+  documentFileId: uuid('document_file_id'),
 });
 
 export const profileChangeRequests = pgTable('profile_change_requests', {
