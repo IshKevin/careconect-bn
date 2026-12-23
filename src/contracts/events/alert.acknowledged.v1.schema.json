@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://isanomed.org/contracts/events/alert.acknowledged.v1.schema.json",
+  "title": "alert.acknowledged, version 1",
+  "description": "A responder acknowledged an emergency case.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "alert.acknowledged"
+    },
+    "version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "careconect-bn"
+    },
+    "subject": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "emergency_case"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "patientId",
+        "responderUserId"
+      ],
+      "properties": {
+        "patientId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        },
+        "responderUserId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        }
+      }
+    }
+  },
+  "required": [
+    "type",
+    "version",
+    "producer",
+    "subject",
+    "data"
+  ]
+}

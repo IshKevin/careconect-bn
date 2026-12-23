@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://isanomed.org/contracts/events/case.submitted.v1.schema.json",
+  "title": "case.submitted, version 1",
+  "description": "A clinical case was opened for review.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "case.submitted"
+    },
+    "version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "careconect-bn"
+    },
+    "subject": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "clinical_case"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "patientId",
+        "source",
+        "urgency"
+      ],
+      "properties": {
+        "patientId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        },
+        "source": {
+          "enum": [
+            "intake",
+            "referral",
+            "clinician"
+          ]
+        },
+        "urgency": {
+          "enum": [
+            "routine",
+            "soon",
+            "urgent"
+          ]
+        }
+      }
+    }
+  },
+  "required": [
+    "type",
+    "version",
+    "producer",
+    "subject",
+    "data"
+  ]
+}

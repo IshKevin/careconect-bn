@@ -1,3 +1,4 @@
+import { publishEvent } from './events.service';
 import { eq } from 'drizzle-orm';
 import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
@@ -191,7 +192,7 @@ export class PaymentService {
       if (!(invoiceAmount > 0)) throw new ValidationError('Invoice amount must be greater than zero');
       amount = lockedInvoice.totalAmount;
 
-      await trx.insert(paymentTransactions).values({
+      const [created] = await trx.insert(paymentTransactions).values({
         txRef,
         invoiceId: lockedInvoice.invoiceId,
         patientId: lockedInvoice.patientId,
@@ -204,7 +205,15 @@ export class PaymentService {
         rawStatus: { demo: true },
         completedAt,
         updatedAt: completedAt,
-      });
+      }).returning({ transactionId: paymentTransactions.id });
+      await publishEvent(
+        {
+          type: 'payment.succeeded',
+          subjectId: created.transactionId,
+          data: { invoiceId: lockedInvoice.invoiceId, payerUserId: lockedInvoice.patientId, amount: { amount, currency: config.pesapal.currency }, provider: 'demo' },
+        },
+        trx,
+      );
 
       await trx
         .update(invoices)
@@ -341,6 +350,18 @@ export class PaymentService {
       }
 
       const completedNow = next === 'completed';
+      // Section 16.2: the money is confirmed by the provider, whatever the invoice's state.
+      if (completedNow) {
+        await publishEvent(
+          {
+            type: 'payment.succeeded',
+            subjectId: tx.id,
+            actor: { kind: 'system' },
+            data: { invoiceId: tx.invoiceId ?? null, payerUserId: tx.patientId, amount: { amount: tx.amount, currency: tx.currency }, provider: 'pesapal' },
+          },
+          trx,
+        );
+      }
       await trx
         .update(paymentTransactions)
         .set({

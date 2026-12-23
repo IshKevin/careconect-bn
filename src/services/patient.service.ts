@@ -1,3 +1,4 @@
+import { publishEventSafely } from './events.service';
 import { eq, and, desc, asc, like, or, sql } from 'drizzle-orm';
 import { db } from '../config/database';
 import { users } from '../db/schemas/users';
@@ -146,6 +147,10 @@ export class PatientService {
         })
         .where(eq(patients.userId, userId));
 
+      const changedFields = Object.keys(validatedData).filter((k) => (validatedData as Record<string, unknown>)[k] !== undefined);
+      if (changedFields.length) {
+        await publishEventSafely({ type: 'patient.profile.updated', subjectId: userId, dedupeKey: `patient.profile.updated:${uuidv4()}`, data: { patientId: userId, changedFields } });
+      }
       return this.getPatientProfile(userId);
     } else {
       // Create new patient profile

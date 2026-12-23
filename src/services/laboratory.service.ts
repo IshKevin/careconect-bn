@@ -1,3 +1,4 @@
+import { publishEvent } from './events.service';
 import { randomBytes } from 'crypto';
 import { and, asc, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { db } from '../config/database';
@@ -603,6 +604,16 @@ export const releaseResult = async (actor: FacilityActor, facilityId: string, re
       .where(and(eq(labResults.resultId, resultId), eq(labResults.status, 'preliminary')))
       .returning();
     if (!row) throw new ConflictError('Someone else changed this result. Refresh and try again');
+    // Section 16.2: one event per released result (a correction is released again). No values.
+    await publishEvent(
+      {
+        type: 'result.released',
+        subjectId: order.orderId,
+        dedupeKey: `result.released:${row.resultId}`,
+        data: { patientId: order.patientUserId, laboratoryFacilityId: facilityId, resultCount: 1 },
+      },
+      tx,
+    );
     const [{ missing }] = await tx
       .select({ missing: sql<number>`count(*)::int` })
       .from(labOrderItems)

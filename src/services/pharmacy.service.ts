@@ -1,3 +1,4 @@
+import { publishEvent } from './events.service';
 import { randomInt } from 'crypto';
 import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { db } from '../config/database';
@@ -91,6 +92,25 @@ const transition = async (
     .returning();
   if (!row) throw new ConflictError('Someone else changed this order. Refresh and try again');
   await recordEvent(tx, order.orderId, kind, actorUserId, order.status, to, note);
+  return row;
+};
+
+/** Section 16.2: the medicines reached the patient (collected or delivered). No medicines in the event. */
+const handedOver = async (tx: Tx, order: PharmacyOrder, row: PharmacyOrder) => {
+  await publishEvent(
+    {
+      type: 'prescription.dispensed',
+      subjectId: order.prescriptionId,
+      dedupeKey: `prescription.dispensed:${order.orderId}`,
+      data: {
+        patientId: order.patientUserId,
+        pharmacyOrderId: order.orderId,
+        pharmacyFacilityId: order.facilityId,
+        complete: !(order.availability ?? []).some((i) => i.status !== 'available'),
+      },
+    },
+    tx,
+  );
   return row;
 };
 
@@ -810,13 +830,13 @@ export const fulfilOrder = async (actor: FacilityActor, facilityId: string, orde
       case 'collect':
         if (order.fulfilment !== 'collection') throw new ValidationError('This order is for delivery');
         checkCode(order, input.code ?? '');
-        return transition(tx, order, ['dispensed'], 'collected', actor.userId, 'collected');
+        return handedOver(tx, order, await transition(tx, order, ['dispensed'], 'collected', actor.userId, 'collected'));
       case 'dispatch':
         if (order.fulfilment !== 'delivery') throw new ValidationError('This order is for collection');
         return transition(tx, order, ['dispensed', 'delivery_failed'], 'out_for_delivery', actor.userId, 'dispatched', {}, reason);
       case 'deliver':
         checkCode(order, input.code ?? '');
-        return transition(tx, order, ['out_for_delivery'], 'delivered', actor.userId, 'delivered');
+        return handedOver(tx, order, await transition(tx, order, ['out_for_delivery'], 'delivered', actor.userId, 'delivered'));
       case 'delivery_failed':
         if (!reason) throw new ValidationError('Say why the delivery failed');
         return transition(tx, order, ['out_for_delivery'], 'delivery_failed', actor.userId, 'delivery_failed', { decisionReason: reason }, reason);

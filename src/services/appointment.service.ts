@@ -1,3 +1,4 @@
+import { appointmentBooked, appointmentCompleted } from './appointment-events';
 import { eq, and, like, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../config/database';
@@ -118,6 +119,7 @@ export class AppointmentService {
       updatedAt: new Date(),
     }));
 
+    await appointmentBooked(appointmentId);
     void notifyAppointmentChange(appointmentId, 'appointment-confirmed');
     return this.getAppointment(appointmentId);
   }
@@ -465,6 +467,7 @@ export class AppointmentService {
       })
       .where(eq(appointments.appointmentId, appointmentId));
 
+    if (data.appointmentStatus === 'completed') await appointmentCompleted(appointmentId);
     return this.getAppointment(appointmentId);
   }
 
@@ -499,6 +502,7 @@ export class AppointmentService {
 
     // FA07/FA08: the facility queue follows the doctor's changes, so both views agree.
     await syncQueueWithAppointment(appointmentId, data.appointmentStatus);
+    if (data.appointmentStatus === 'completed') await appointmentCompleted(appointmentId);
     if (data.appointmentStatus === 'cancelled') void notifyAppointmentChange(appointmentId, 'appointment-cancelled');
     return this.getAppointment(appointmentId);
   }

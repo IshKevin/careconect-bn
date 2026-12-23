@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { randomUUID } from 'crypto';
 import { db } from '../config/database';
 import { config } from '../config/env';
 import { logger } from '../config/logger';
@@ -26,6 +27,7 @@ import {
 import { ConflictError, NotFoundError, ValidationError, isUniqueViolation } from '../utils/errors';
 import { emailService } from './email.service';
 import { notifyAddress } from './notify.service';
+import { publishEvent } from './events.service';
 import { getSettings } from './settings.service';
 import { ageBandFor } from './clinical-content.service';
 import { evaluate, higher, type Evaluation, type Facts } from './rules-engine.service';
@@ -199,6 +201,10 @@ export const raiseSignal = async (input: RaiseSignalInput): Promise<RaiseSignalR
           ruleSet: input.evaluation.ruleSet,
           location: Boolean(input.location),
         });
+        await publishEvent(
+          { type: 'alert.raised', subjectId: created.caseId, data: { patientId: input.patientUserId, level: caseLevel, source: input.source } },
+          tx,
+        );
         return { caseId: created.caseId, opened: true, raisedTo: caseLevel, previous: null as EmergencyCase | null };
       });
 
@@ -446,6 +452,13 @@ export const escalateDueCases = async (): Promise<{ escalated: number; flagged: 
       .returning();
     if (!claimed) continue;
     await addEvent(db, c.caseId, 'escalated', null, { from: c.escalationTier, to: 2, reason: 'not_acknowledged_in_time' });
+    await publishEvent({
+      type: 'alert.escalated',
+      subjectId: c.caseId,
+      dedupeKey: `alert.escalated:${c.caseId}:auto:2`,
+      actor: { kind: 'system' },
+      data: { patientId: c.patientUserId, tier: 2, automatic: true },
+    });
     await notifyResponders(claimed, 2);
     escalated++;
   }
@@ -607,6 +620,7 @@ export const cancelOwnCase = async (patientUserId: string, caseId: string, input
     .returning();
   if (!updated) return cancelOwnCase(patientUserId, caseId, input); // acknowledged meanwhile
   await addEvent(db, caseId, 'cancelled', patientUserId, { reason: input.reason, notes: input.notes ?? null });
+  await publishEvent({ type: 'alert.closed', subjectId: caseId, data: { patientId: patientUserId, status: 'cancelled', outcome: null } });
   return { ...(await patientView(updated)), cancelRequested: false };
 };
 
@@ -812,6 +826,12 @@ export const acknowledgeCase = async (caseId: string, actorUserId: string, input
     .returning({ caseId: emergencyCases.caseId });
   if (!updated) throw new ConflictError('Someone else changed this emergency. Refresh and try again.');
   await addEvent(db, caseId, c.ownerUserId ? 'taken_over' : 'acknowledged', actorUserId, c.ownerUserId ? { from: c.ownerUserId } : {});
+  await publishEvent({
+    type: 'alert.acknowledged',
+    subjectId: caseId,
+    dedupeKey: `alert.acknowledged:${caseId}:${actorUserId}:${randomUUID()}`,
+    data: { patientId: c.patientUserId, responderUserId: actorUserId },
+  });
   return getCase(caseId);
 };
 
@@ -826,6 +846,12 @@ export const escalateCase = async (caseId: string, actorUserId: string, input: {
     .returning();
   if (!updated) throw new ConflictError('This emergency is already closed');
   await addEvent(db, caseId, 'escalated', actorUserId, { from: c.escalationTier, to: 2, reason: input.reason });
+  await publishEvent({
+    type: 'alert.escalated',
+    subjectId: caseId,
+    dedupeKey: `alert.escalated:${caseId}:manual:${randomUUID()}`,
+    data: { patientId: c.patientUserId, tier: 2, automatic: false },
+  });
   await notifyResponders(updated, 2);
   return getCase(caseId);
 };
@@ -865,6 +891,7 @@ export const closeCase = async (
     .where(and(eq(emergencyCases.caseId, caseId), inArray(emergencyCases.status, OPEN_CASE_STATUSES)))
     .returning({ caseId: emergencyCases.caseId });
   if (!updated) throw new ConflictError('This emergency is already closed');
+  await publishEvent({ type: 'alert.closed', subjectId: caseId, data: { patientId: c.patientUserId, status: 'resolved', outcome: input.outcome } });
   await addEvent(db, caseId, 'closed', actor.userId, { outcome: input.outcome, followUp: input.followUp ?? null, ...(dispatch && { dispatchConfirmedVia: dispatch }) });
   return getCase(caseId);
 };

@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://isanomed.org/contracts/events/result.released.v1.schema.json",
+  "title": "result.released, version 1",
+  "description": "A laboratory released verified results for an order. Values are not included.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "result.released"
+    },
+    "version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "careconect-bn"
+    },
+    "subject": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "lab_order"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "patientId",
+        "laboratoryFacilityId",
+        "resultCount"
+      ],
+      "properties": {
+        "patientId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        },
+        "laboratoryFacilityId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        },
+        "resultCount": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  },
+  "required": [
+    "type",
+    "version",
+    "producer",
+    "subject",
+    "data"
+  ]
+}

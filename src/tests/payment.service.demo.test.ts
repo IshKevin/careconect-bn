@@ -17,6 +17,7 @@ jest.mock('../services/access.service', () => ({
 jest.mock('../services/email.service', () => ({
   emailService: { sendTemplate: jest.fn() },
 }));
+jest.mock('../services/events.service', () => ({ publishEvent: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('../services/pesapal.client', () => ({
   PesapalClient: jest.fn(),
 }));
@@ -70,7 +71,7 @@ describe('demo payments', () => {
     selectChain.leftJoin.mockReturnThis();
     selectChain.limit.mockResolvedValueOnce([invoice]).mockResolvedValueOnce([patient]);
     transactionSelectChain.limit.mockResolvedValue([invoice]);
-    insertChain.values.mockResolvedValue([]);
+    insertChain.values.mockReturnValue({ returning: jest.fn().mockResolvedValue([{ transactionId: 'tx-1' }]) });
     updateChain.set.mockReturnThis();
     updateChain.where.mockResolvedValue([]);
     transaction.select.mockReturnValue(transactionSelectChain);

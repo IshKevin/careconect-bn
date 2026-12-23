@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://isanomed.org/contracts/events/case.assigned.v1.schema.json",
+  "title": "case.assigned, version 1",
+  "description": "A clinician took or was given a case.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "case.assigned"
+    },
+    "version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "careconect-bn"
+    },
+    "subject": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "clinical_case"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "patientId",
+        "assigneeUserId"
+      ],
+      "properties": {
+        "patientId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        },
+        "assigneeUserId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        }
+      }
+    }
+  },
+  "required": [
+    "type",
+    "version",
+    "producer",
+    "subject",
+    "data"
+  ]
+}

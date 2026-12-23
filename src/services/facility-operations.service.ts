@@ -1,3 +1,4 @@
+import { appointmentCompleted } from './appointment-events';
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../config/database';
@@ -341,6 +342,7 @@ export const moveQueueEntry = async (actor: FacilityActor, facilityId: string, e
         .update(appointments)
         .set({ appointmentStatus: rule.appointment, updatedAt: now })
         .where(eq(appointments.appointmentId, entry.appointmentId));
+      if (rule.appointment === 'completed') await appointmentCompleted(entry.appointmentId, tx);
     }
     return moved;
   });

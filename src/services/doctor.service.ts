@@ -375,8 +375,9 @@ export class DoctorService {
       doctorId: doctorData.doctorId,
       firstName: doctorData.user.profile?.firstName || '',
       lastName: doctorData.user.profile?.lastName || '',
-      email: doctorData.user.email,
-      phoneNumber: doctorData.user.phoneNumber,
+      // This endpoint is public: no contact details, like the search.
+      email: null,
+      phoneNumber: null,
       specialty: doctorData.specialty,
       consultationFee: doctorData.consultationFee,
       medicalLicenseNumber: doctorData.medicalLicenseNumber,

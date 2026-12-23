@@ -1,3 +1,4 @@
+import { publishEvent } from './events.service';
 import { createHash } from 'crypto';
 import { withoutPassword } from '../utils/sanitize';
 import { patients } from './../db/schemas/patients';
@@ -212,6 +213,18 @@ export class AuthService {
           createdAt: new Date(),
           updatedAt: new Date(),
         });
+
+        if (userType === 'patient') {
+          await publishEvent(
+            {
+              type: 'patient.registered',
+              subjectId: userId,
+              actor: { kind: 'user', userId, role: 'patient' },
+              data: { patientId: userId, emailProvided: Boolean(email), phoneProvided: Boolean(phoneNumber) },
+            },
+            tx,
+          );
+        }
       });
     } catch (error) {
       // Two sign-ups with the same email or phone at the same moment: the database decides.

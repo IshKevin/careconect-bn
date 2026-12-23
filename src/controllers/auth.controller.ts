@@ -10,6 +10,7 @@ import {
 import { z, ZodIssue } from 'zod';
 import { logger } from '../config/logger';
 import { finishAuditEvent, recordAuditEvent } from '../services/audit.service';
+import { maskEmail } from '../services/delivery-ledger';
 
 // Define the expected error shape for validation errors
 interface ValidationErrorItem {
@@ -63,7 +64,7 @@ export class AuthController {
       } catch (loginError) {
         // Failed sign-ins are security events (PF17). The attempted address is kept, never the password.
         if (isAppError(loginError)) {
-          await this.recordAuthActivity(req, undefined, loginError.statusCode, { attemptedEmail: data.email.trim().toLowerCase() });
+          await this.recordAuthActivity(req, undefined, loginError.statusCode, { attemptedEmail: maskEmail(data.email.trim().toLowerCase()) });
         }
         throw loginError;
       }

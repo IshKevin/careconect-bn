@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://isanomed.org/contracts/events/alert.raised.v1.schema.json",
+  "title": "alert.raised, version 1",
+  "description": "An emergency case was opened.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "alert.raised"
+    },
+    "version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "careconect-bn"
+    },
+    "subject": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "emergency_case"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "patientId",
+        "level",
+        "source"
+      ],
+      "properties": {
+        "patientId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        },
+        "level": {
+          "enum": [
+            "watch",
+            "urgent",
+            "emergency"
+          ]
+        },
+        "source": {
+          "enum": [
+            "sos",
+            "intake",
+            "checkin",
+            "measurement"
+          ]
+        }
+      }
+    }
+  },
+  "required": [
+    "type",
+    "version",
+    "producer",
+    "subject",
+    "data"
+  ]
+}

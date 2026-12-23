@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://isanomed.org/contracts/events/envelope.v1.schema.json",
+  "title": "IsanoMed event envelope, version 1",
+  "description": "The outer shape of every event. Each event type's schema adds its own `type`, `version`, `subject.kind` and `data`. See README.md for delivery behaviour.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "eventId",
+    "type",
+    "version",
+    "occurredAt",
+    "producer",
+    "sequence",
+    "subject",
+    "actor",
+    "correlationId",
+    "data"
+  ],
+  "properties": {
+    "eventId": {
+      "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid",
+      "description": "Unique and stable. A consumer that has seen this id already must ignore the event."
+    },
+    "type": {
+      "type": "string",
+      "pattern": "^[a-z]+(\\.[a-z]+)+$",
+      "description": "Dotted name from catalogue.json, e.g. appointment.booked."
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The schema version of `data` for this type."
+    },
+    "occurredAt": {
+      "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Timestamp",
+      "description": "When the change happened in the producer, not when it was delivered."
+    },
+    "producer": {
+      "enum": [
+        "careconect-bn",
+        "isanomed-data-platform"
+      ]
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Increases with every event a producer records. Readers resume from the last sequence they processed. Gaps can occur (a rolled-back transaction); order is guaranteed only within one producer."
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z_]+$"
+        },
+        "id": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        }
+      },
+      "description": "The record the event is about."
+    },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "user",
+            "system",
+            "partner"
+          ]
+        },
+        "userId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        },
+        "role": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/UserType"
+        },
+        "partnerId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        }
+      },
+      "description": "Who caused it. `system` for scheduled jobs. Never a name or contact detail."
+    },
+    "correlationId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 100,
+      "description": "The request id of the API call that caused it, to trace an event to the audit log."
+    },
+    "data": {
+      "type": "object"
+    }
+  }
+}

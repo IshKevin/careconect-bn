@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://isanomed.org/contracts/events/payment.succeeded.v1.schema.json",
+  "title": "payment.succeeded, version 1",
+  "description": "A payment was confirmed by the payment provider.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "payment.succeeded"
+    },
+    "version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "careconect-bn"
+    },
+    "subject": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "payment"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "invoiceId",
+        "payerUserId",
+        "amount",
+        "provider"
+      ],
+      "properties": {
+        "invoiceId": {
+          "anyOf": [
+            {
+              "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "payerUserId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        },
+        "amount": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Money"
+        },
+        "provider": {
+          "enum": [
+            "pesapal",
+            "demo"
+          ]
+        }
+      }
+    }
+  },
+  "required": [
+    "type",
+    "version",
+    "producer",
+    "subject",
+    "data"
+  ]
+}

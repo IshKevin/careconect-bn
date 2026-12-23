@@ -1,3 +1,4 @@
+import { publishEventSafely } from './events.service';
 import { withoutPassword } from '../utils/sanitize';
 import { eq, and, like, or, sql } from 'drizzle-orm';
 import { db } from '../config/database';
@@ -190,6 +191,15 @@ export class UserService {
           updatedAt: new Date(),
         });
       }
+    }
+
+    // Section 16.2: names of the changed fields only, never their values.
+    const changedFields = Object.entries({ email, phoneNumber, firstName, lastName, dateOfBirth, gender, address })
+      .filter(([, v]) => v !== undefined)
+      .map(([k]) => k);
+    const [who] = await db.select({ userType: users.userType }).from(users).where(eq(users.userId, userId)).limit(1);
+    if (who?.userType === 'patient' && changedFields.length) {
+      await publishEventSafely({ type: 'patient.profile.updated', subjectId: userId, dedupeKey: `patient.profile.updated:${uuidv4()}`, data: { patientId: userId, changedFields } });
     }
 
     return this.getMe(userId);

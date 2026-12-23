@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://isanomed.org/contracts/events/alert.closed.v1.schema.json",
+  "title": "alert.closed, version 1",
+  "description": "An emergency case was resolved or cancelled.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "alert.closed"
+    },
+    "version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "careconect-bn"
+    },
+    "subject": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "emergency_case"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "patientId",
+        "status",
+        "outcome"
+      ],
+      "properties": {
+        "patientId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        },
+        "status": {
+          "enum": [
+            "resolved",
+            "cancelled"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "ambulance_dispatched",
+            "advised_to_go_to_hospital",
+            "reached_patient_safe",
+            "could_not_reach",
+            "false_alarm",
+            "referred_to_doctor",
+            "other",
+            null
+          ]
+        }
+      }
+    }
+  },
+  "required": [
+    "type",
+    "version",
+    "producer",
+    "subject",
+    "data"
+  ]
+}

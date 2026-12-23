@@ -21,6 +21,7 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
 COPY --from=build /app/dist ./dist
 COPY src/db/migrations ./src/db/migrations
+COPY src/contracts ./src/contracts
 
 # winston writes log files to ./logs; the runtime user must own that folder.
 RUN mkdir -p /app/logs && chown node:node /app/logs

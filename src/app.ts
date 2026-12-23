@@ -1,3 +1,4 @@
+import { requestContext } from './utils/request-context';
 import express from 'express';
 import { maintenanceGuard } from './middleware/maintenance';
 import helmet from 'helmet';
@@ -95,6 +96,7 @@ app.get('/', (req, res) => {
 });
 
 // Maintenance mode (admin setting): refuse changes from non-admins while it is on.
+app.use(requestContext);
 app.use(maintenanceGuard);
 app.use(apiRouter);
 

@@ -1,4 +1,5 @@
 import { and, asc, count, eq, isNull, lt, ne, sql } from 'drizzle-orm';
+import { randomUUID } from 'crypto';
 import { db } from '../config/database';
 import { logger } from '../config/logger';
 import {
@@ -19,6 +20,7 @@ import {
 } from '../db/schemas';
 import { AuthorizationError, ConflictError, NotFoundError, ValidationError } from '../utils/errors';
 import { canReadMedicalRecord } from './access.service';
+import { publishEvent } from './events.service';
 import { ageBandFor } from './clinical-content.service';
 import { addToCareTeam, assertVerified, nameOf, professionalStatus } from './professional.service';
 
@@ -38,7 +40,16 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isAdmin = (a: Actor) => a.userType === 'admin' || a.userType === 'super_admin';
 const kigaliToday = () => new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 10);
 
-type Tx = Pick<typeof db, 'insert'>;
+type Tx = Pick<typeof db, 'insert' | 'execute'>;
+
+// Section 16.2: shared events, recorded in the same transaction as the case change.
+const caseSubmitted = (tx: Tx, c: { caseId: string; patientUserId: string; source: 'intake' | 'referral' | 'clinician'; urgency: Urgency }) =>
+  publishEvent({ type: 'case.submitted', subjectId: c.caseId, data: { patientId: c.patientUserId, source: c.source, urgency: c.urgency } }, tx);
+const caseAssigned = (tx: Tx, caseId: string, patientUserId: string, assigneeUserId: string) =>
+  publishEvent(
+    { type: 'case.assigned', subjectId: caseId, dedupeKey: `case.assigned:${caseId}:${randomUUID()}`, data: { patientId: patientUserId, assigneeUserId } },
+    tx,
+  );
 const event = (tx: Tx, caseId: string, type: string, actorUserId: string | null, data: Record<string, unknown> = {}) =>
   tx.insert(clinicalCaseEvents).values({ caseId, type, actorUserId, data });
 
@@ -98,8 +109,10 @@ export const openCaseForIntake = async (intakeId: string) => {
       .returning();
     if (!created) return null;
     await event(tx, created.caseId, 'opened', null, { source: 'intake', intakeId });
+    await caseSubmitted(tx, created);
     if (doctorUserId) {
       await event(tx, created.caseId, 'assigned', null, { to: doctorUserId, reason: 'appointment_doctor' });
+      await caseAssigned(tx, created.caseId, s.patientUserId, doctorUserId);
       await addToCareTeam(tx, s.patientUserId, doctorUserId, 'case', created.caseId);
     }
     return created;
@@ -132,6 +145,8 @@ export const createCase = async (actor: Actor, input: { patientUserId: string; t
       })
       .returning();
     await event(tx, c.caseId, 'opened', actor.userId, { source: 'clinician' });
+    await caseSubmitted(tx, c);
+    await caseAssigned(tx, c.caseId, input.patientUserId, actor.userId);
     await addToCareTeam(tx, input.patientUserId, actor.userId, 'case', c.caseId);
     return c;
   });
@@ -140,7 +155,7 @@ export const createCase = async (actor: Actor, input: { patientUserId: string; t
 
 /** Used when a doctor accepts a referral (CL14). */
 export const openCaseForReferral = async (
-  tx: Pick<typeof db, 'insert'>,
+  tx: Tx,
   input: { patientUserId: string; referralId: string; doctorUserId: string; urgency: Urgency },
 ) => {
   const [c] = await tx
@@ -158,6 +173,8 @@ export const openCaseForReferral = async (
     })
     .returning();
   await event(tx, c.caseId, 'opened', input.doctorUserId, { source: 'referral', referralId: input.referralId });
+  await caseSubmitted(tx, c);
+  await caseAssigned(tx, c.caseId, input.patientUserId, input.doctorUserId);
   await addToCareTeam(tx, input.patientUserId, input.doctorUserId, 'case', c.caseId);
   return c;
 };
@@ -228,6 +245,7 @@ export const claimCase = async (actor: Actor, caseId: string) => {
       .returning();
     if (!row) return null;
     await event(tx, caseId, 'claimed', actor.userId);
+    await caseAssigned(tx, caseId, row.patientUserId, actor.userId);
     await addToCareTeam(tx, row.patientUserId, actor.userId, 'case', caseId);
     return row;
   });
@@ -260,6 +278,7 @@ export const assignCase = async (actor: Actor, caseId: string, input: { toUserId
       .returning();
     if (!row) return null;
     await event(tx, caseId, 'assigned', actor.userId, { from: c.assignedTo, to: input.toUserId, reason: input.reason });
+    await caseAssigned(tx, caseId, row.patientUserId, input.toUserId);
     await addToCareTeam(tx, row.patientUserId, input.toUserId, 'case', caseId);
     return row;
   });
@@ -319,6 +338,7 @@ export const escalateCase = async (actor: Actor, caseId: string, input: { toUser
       .returning();
     if (!row) return null;
     await event(tx, caseId, 'escalated', actor.userId, { from: c.assignedTo, to: input.toUserId, reason: input.reason });
+    await caseAssigned(tx, caseId, row.patientUserId, input.toUserId);
     await addToCareTeam(tx, row.patientUserId, input.toUserId, 'case', caseId);
     return row;
   });

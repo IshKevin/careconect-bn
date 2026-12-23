@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://isanomed.org/contracts/events/dataset.access.approved.v1.schema.json",
+  "title": "dataset.access.approved, version 1",
+  "description": "A data steward approved a dataset access request.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "dataset.access.approved"
+    },
+    "version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "isanomed-data-platform"
+    },
+    "subject": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "access_request"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dataset",
+        "requesterUserId",
+        "approverUserId",
+        "expiresAt"
+      ],
+      "properties": {
+        "dataset": {
+          "type": "string",
+          "pattern": "^[a-z0-9_.]+$",
+          "maxLength": 120
+        },
+        "requesterUserId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        },
+        "approverUserId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        },
+        "expiresAt": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Timestamp"
+        }
+      }
+    }
+  },
+  "required": [
+    "type",
+    "version",
+    "producer",
+    "subject",
+    "data"
+  ]
+}

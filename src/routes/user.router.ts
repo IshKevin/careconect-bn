@@ -16,7 +16,8 @@ router.delete('/profile', requireAuth, auditActivity, userController.deleteMe.bi
 router.get('/profile/completeness', requireAuth, userController.getProfileCompleteness.bind(userController));
 
 // User existence check (public endpoint for registration validation)
-router.get('/exists', userController.checkUserExists.bind(userController));
+// Admin only: in public it would tell anyone whether an email or phone number has an account.
+router.get('/exists', requireAuth, requireAdmin, userController.checkUserExists.bind(userController));
 
 // Admin endpoints - User management
 router.get('/search', requireAuth, requireAdmin, userController.searchUsers.bind(userController));

@@ -364,6 +364,12 @@ export class AppointmentController {
         .status(200)
         .json({ success: true, data: updated, requestId: req.requestId });
     } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res
+          .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
+          .status(400)
+          .json({ success: false, errors: transformZodErrors(error.errors), requestId: req.requestId });
+      }
       if (isAppError(error)) {
         return res
           .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)

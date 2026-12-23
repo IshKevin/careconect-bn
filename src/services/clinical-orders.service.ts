@@ -1,3 +1,4 @@
+import { publishEvent } from './events.service';
 import fs from 'fs';
 import path from 'path';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
@@ -63,18 +64,35 @@ export const createAssessment = async (actor: Actor, input: AssessmentInput) => 
   await assertVerified(actor, ['doctor']);
   await requireAccess(actor, input.patientUserId);
   await caseFor(input.caseId, input.patientUserId);
-  const [row] = await db
-    .insert(clinicalAssessments)
-    .values({
-      patientUserId: input.patientUserId,
-      caseId: input.caseId ?? null,
-      authorUserId: actor.userId,
-      findings: input.findings,
-      diagnoses: input.diagnoses,
-      plan: input.plan ?? null,
-    })
-    .returning();
-  return row;
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(clinicalAssessments)
+      .values({
+        patientUserId: input.patientUserId,
+        caseId: input.caseId ?? null,
+        authorUserId: actor.userId,
+        findings: input.findings,
+        diagnoses: input.diagnoses,
+        plan: input.plan ?? null,
+      })
+      .returning();
+    await caseReviewed(tx, row, false);
+    return row;
+  });
+};
+
+/** Section 16.2: an assessment on a case is the case being reviewed. Findings are not in the event. */
+const caseReviewed = async (tx: Pick<typeof db, 'execute'>, a: { assessmentId: string; caseId: string | null; patientUserId: string; authorUserId: string }, amended: boolean) => {
+  if (!a.caseId) return;
+  await publishEvent(
+    {
+      type: 'case.reviewed',
+      subjectId: a.caseId,
+      dedupeKey: `case.reviewed:${a.assessmentId}`,
+      data: { patientId: a.patientUserId, reviewerUserId: a.authorUserId, assessmentId: a.assessmentId, amended },
+    },
+    tx,
+  );
 };
 
 /** An amendment is a new record that replaces the latest one and says why. */
@@ -84,20 +102,23 @@ export const amendAssessment = async (actor: Actor, assessmentId: string, input:
   if (!prev) throw new NotFoundError('Assessment');
   await requireAccess(actor, prev.patientUserId);
   try {
-    const [row] = await db
-      .insert(clinicalAssessments)
-      .values({
-        patientUserId: prev.patientUserId,
-        caseId: prev.caseId,
-        authorUserId: actor.userId,
-        findings: input.findings,
-        diagnoses: input.diagnoses,
-        plan: input.plan ?? null,
-        supersedes: prev.assessmentId,
-        amendmentReason: input.reason,
-      })
-      .returning();
-    return row;
+    return await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(clinicalAssessments)
+        .values({
+          patientUserId: prev.patientUserId,
+          caseId: prev.caseId,
+          authorUserId: actor.userId,
+          findings: input.findings,
+          diagnoses: input.diagnoses,
+          plan: input.plan ?? null,
+          supersedes: prev.assessmentId,
+          amendmentReason: input.reason,
+        })
+        .returning();
+      await caseReviewed(tx, row, true);
+      return row;
+    });
   } catch (error) {
     if ((error as { code?: string }).code === '23505') throw new ConflictError('This assessment has already been amended. Amend the latest version');
     throw error;
@@ -268,11 +289,20 @@ export const signPrescription = async (actor: Actor, prescriptionId: string, inp
   const signedAt = new Date();
   const validUntil = new Date(signedAt.getTime() + config.clinicalContent.prescriptionValidDays * 86_400_000);
   const { contentHash, signature } = sealPrescription(p, signedAt, validUntil);
-  const [row] = await db
-    .update(prescriptions)
-    .set({ status: 'signed', signedAt, validUntil, contentHash, signature, verificationCode: verificationCode(), updatedAt: signedAt })
-    .where(and(eq(prescriptions.prescriptionId, prescriptionId), eq(prescriptions.status, 'draft')))
-    .returning();
+  const row = await db.transaction(async (tx) => {
+    const [signed] = await tx
+      .update(prescriptions)
+      .set({ status: 'signed', signedAt, validUntil, contentHash, signature, verificationCode: verificationCode(), updatedAt: signedAt })
+      .where(and(eq(prescriptions.prescriptionId, prescriptionId), eq(prescriptions.status, 'draft')))
+      .returning();
+    if (signed) {
+      await publishEvent(
+        { type: 'prescription.signed', subjectId: signed.prescriptionId, data: { patientId: signed.patientUserId, prescriberUserId: actor.userId, itemCount: signed.items.length } },
+        tx,
+      );
+    }
+    return signed;
+  });
   if (!row) throw new ConflictError('This prescription was signed or cancelled meanwhile');
   return presentPrescription(row);
 };
@@ -281,10 +311,11 @@ export const cancelPrescription = async (actor: Actor, prescriptionId: string, i
   const [p] = await db.select().from(prescriptions).where(eq(prescriptions.prescriptionId, prescriptionId)).limit(1);
   if (!p) throw new NotFoundError('Prescription');
   if (p.prescriberUserId !== actor.userId && !isAdmin(actor)) throw new AuthorizationError('Only the prescriber or an admin can cancel a prescription');
+  if (p.dispensedOrderId) throw new ConflictError('This prescription has already been dispensed and can no longer be cancelled');
   const [row] = await db
     .update(prescriptions)
     .set({ status: 'cancelled', cancelledAt: new Date(), cancelledBy: actor.userId, cancelReason: input.reason, updatedAt: new Date() })
-    .where(and(eq(prescriptions.prescriptionId, prescriptionId), ne(prescriptions.status, 'cancelled')))
+    .where(and(eq(prescriptions.prescriptionId, prescriptionId), ne(prescriptions.status, 'cancelled'), isNull(prescriptions.dispensedOrderId)))
     .returning();
   if (!row) throw new ConflictError('This prescription is already cancelled');
   return presentPrescription(row);
@@ -313,7 +344,9 @@ export const verifyPrescription = async (code: string) => {
       ? 'tampered'
       : p.status === 'cancelled'
         ? 'cancelled'
-        : p.validUntil && p.validUntil < new Date()
+        : p.dispensedOrderId
+          ? 'already_dispensed'
+          : p.validUntil && p.validUntil < new Date()
           ? 'expired'
           : 'valid';
   if (verdict === 'tampered') logger.error(`Prescription ${p.prescriptionId} failed its integrity check`);
@@ -392,20 +425,39 @@ export const createReferral = async (actor: Actor, input: ReferralInput) => {
     if (!f) throw new ValidationError('Unknown facility');
   }
   const [from] = await db.select({ facilityId: doctors.facilityId }).from(doctors).where(eq(doctors.userId, actor.userId)).limit(1);
-  const [row] = await db
-    .insert(referrals)
-    .values({
-      patientUserId: input.patientUserId,
-      fromUserId: actor.userId,
-      fromFacilityId: from?.facilityId ?? null,
-      toUserId: input.toUserId ?? null,
-      toFacilityId: input.toFacilityId ?? null,
-      toSpecialty: input.toSpecialty ?? null,
-      caseId: input.caseId ?? null,
-      reason: input.reason,
-      urgency: input.urgency ?? 'routine',
-    })
-    .returning();
+  const row = await db.transaction(async (tx) => {
+    const [created] = await tx
+      .insert(referrals)
+      .values({
+        patientUserId: input.patientUserId,
+        fromUserId: actor.userId,
+        fromFacilityId: from?.facilityId ?? null,
+        toUserId: input.toUserId ?? null,
+        toFacilityId: input.toFacilityId ?? null,
+        toSpecialty: input.toSpecialty ?? null,
+        caseId: input.caseId ?? null,
+        reason: input.reason,
+        urgency: input.urgency ?? 'routine',
+      })
+      .returning();
+    // Section 16.2: the reason is not in the event.
+    await publishEvent(
+      {
+        type: 'referral.created',
+        subjectId: created.referralId,
+        data: {
+          patientId: created.patientUserId,
+          fromUserId: actor.userId,
+          toKind: created.toUserId ? 'clinician' : created.toFacilityId ? 'facility' : 'specialty',
+          toId: created.toUserId ?? created.toFacilityId ?? null,
+          toSpecialty: created.toSpecialty ?? null,
+          urgency: created.urgency,
+        },
+      },
+      tx,
+    );
+    return created;
+  });
   return presentReferral(row);
 };
 
@@ -450,7 +502,8 @@ export const incomingReferrals = async (actor: Actor) => {
     .from(referrals)
     .where(and(eq(referrals.status, 'sent'), ne(referrals.fromUserId, actor.userId), or(...forMe)))
     .orderBy(asc(referrals.createdAt));
-  return Promise.all(rows.map(presentReferral));
+  // Not yet accepted: the patient stays hidden from the doctors it was offered to.
+  return Promise.all(rows.map(async (r) => ({ ...(await presentReferral(r)), patientUserId: null as string | null, patientName: null as string | null })));
 };
 
 export const outgoingReferrals = async (actor: Actor) => {

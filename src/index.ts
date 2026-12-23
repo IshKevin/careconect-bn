@@ -1,3 +1,4 @@
+import { assertEventContractsLoad } from './services/events.service';
 import { createServer } from 'http';
 import { app } from './app';
 import { config } from './config/env';
@@ -62,6 +63,8 @@ const startServer = async (): Promise<void> => {
     }
 
     // PC04: appointment reminders (off when REMINDER_INTERVAL_MINUTES=0).
+    // Section 16.2: a contract that does not load stops the server here, not a request later.
+    logger.info(`Event contracts loaded: ${assertEventContractsLoad()} types`);
     startReminderWorker(config.reminders.intervalMinutes);
     startNotificationWorker(config.notifications.intervalSeconds);
     startEscalationWorker(config.emergency.escalationIntervalSeconds);

@@ -54,7 +54,7 @@ router.get('/events', requireDataPlatform, async (req, res, next) => {
     const { after, limit } = parsed.data;
     const rows = (await db.execute(sql`
       SELECT seq::text AS seq, event_id, entity, entity_id, op, occurred_at, payload
-      FROM analytics_events WHERE seq > ${after} ORDER BY seq LIMIT ${limit}`)) as unknown as {
+      FROM analytics_events WHERE analytics_events.seq > ${after} ORDER BY analytics_events.seq LIMIT ${limit}`)) as unknown as {
       seq: string; event_id: string; entity: string; entity_id: string; op: string; occurred_at: Date | string; payload: unknown;
     }[];
     const [oldest] = (await db.execute(sql`SELECT coalesce(min(seq), 0)::text AS seq FROM analytics_events`)) as unknown as { seq: string }[];

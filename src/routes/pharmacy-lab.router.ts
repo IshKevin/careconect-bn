@@ -82,9 +82,22 @@ const parse = <S extends z.ZodTypeAny>(schema: S, value: unknown): z.infer<S> =>
 };
 const id = (req: Request, name: string) => parse(uuid, req.params[name]);
 const actor = (req: Request) => ({ userId: req.user!.userId, userType: req.user!.userType });
+// The collection code proves the patient is the one collecting: only the patient may see it. Staff
+// type in what the patient shows them, so every answer to pharmacy staff leaves it out.
+const withoutCollectionCode = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(withoutCollectionCode);
+  if (value && typeof value === 'object' && !(value instanceof Date)) {
+    return Object.fromEntries(Object.entries(value).filter(([k]) => k !== 'collectionCode').map(([k, v]) => [k, withoutCollectionCode(v)]));
+  }
+  return value;
+};
+// Only patient routes (patientOnly) answer patients, so a patient only ever sees their own orders' codes.
+const forPatient = (req: Request) => req.user?.userType === 'patient';
+
 const handle = (fn: (req: Request, res: Response) => Promise<unknown>, status = 200) => async (req: Request, res: Response, next: NextFunction) => {
   try {
-    res.status(status).json({ success: true, data: await fn(req, res), requestId: req.requestId });
+    const data = await fn(req, res);
+    res.status(status).json({ success: true, data: forPatient(req) ? data : withoutCollectionCode(data), requestId: req.requestId });
   } catch (error) {
     next(error);
   }

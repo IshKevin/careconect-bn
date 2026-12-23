@@ -1,0 +1,245 @@
+{
+  "$comment": "Every event any IsanoMed system may publish. scripts/validate.mjs fails if an event schema is missing from this list, or the list names a schema that does not exist.",
+  "events": [
+    {
+      "type": "patient.registered",
+      "version": 1,
+      "schema": "patient.registered.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "patient",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "patient.profile.updated",
+      "version": 1,
+      "schema": "patient.profile.updated.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "patient",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "consent.granted",
+      "version": 1,
+      "schema": "consent.granted.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "consent",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "consent.withdrawn",
+      "version": 1,
+      "schema": "consent.withdrawn.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "consent",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "case.submitted",
+      "version": 1,
+      "schema": "case.submitted.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "clinical_case",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "case.assigned",
+      "version": 1,
+      "schema": "case.assigned.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "clinical_case",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "case.reviewed",
+      "version": 1,
+      "schema": "case.reviewed.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "clinical_case",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "alert.raised",
+      "version": 1,
+      "schema": "alert.raised.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "emergency_case",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "alert.acknowledged",
+      "version": 1,
+      "schema": "alert.acknowledged.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "emergency_case",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "alert.escalated",
+      "version": 1,
+      "schema": "alert.escalated.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "emergency_case",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "alert.closed",
+      "version": 1,
+      "schema": "alert.closed.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "emergency_case",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "prescription.signed",
+      "version": 1,
+      "schema": "prescription.signed.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "prescription",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "prescription.dispensed",
+      "version": 1,
+      "schema": "prescription.dispensed.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "prescription",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "appointment.booked",
+      "version": 1,
+      "schema": "appointment.booked.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "appointment",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "appointment.completed",
+      "version": 1,
+      "schema": "appointment.completed.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "appointment",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "referral.created",
+      "version": 1,
+      "schema": "referral.created.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "referral",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "result.released",
+      "version": 1,
+      "schema": "result.released.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "lab_order",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "payment.succeeded",
+      "version": 1,
+      "schema": "payment.succeeded.v1.schema.json",
+      "producer": "careconect-bn",
+      "subjectKind": "payment",
+      "consumers": [
+        "isanomed-data-platform"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "dataset.access.requested",
+      "version": 1,
+      "schema": "dataset.access.requested.v1.schema.json",
+      "producer": "isanomed-data-platform",
+      "subjectKind": "access_request",
+      "consumers": [
+        "careconect-bn"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    },
+    {
+      "type": "dataset.access.approved",
+      "version": 1,
+      "schema": "dataset.access.approved.v1.schema.json",
+      "producer": "isanomed-data-platform",
+      "subjectKind": "access_request",
+      "consumers": [
+        "careconect-bn"
+      ],
+      "status": "active",
+      "sensitivity": "identifiers_only"
+    }
+  ]
+}

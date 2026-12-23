@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://isanomed.org/contracts/events/referral.created.v1.schema.json",
+  "title": "referral.created, version 1",
+  "description": "A clinician referred a patient to another clinician or a facility.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "referral.created"
+    },
+    "version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "careconect-bn"
+    },
+    "subject": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "referral"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "patientId",
+        "fromUserId",
+        "toKind",
+        "toId",
+        "toSpecialty",
+        "urgency"
+      ],
+      "properties": {
+        "patientId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        },
+        "fromUserId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        },
+        "toKind": {
+          "enum": [
+            "clinician",
+            "facility",
+            "specialty"
+          ],
+          "description": "Who receives it: a named clinician, a facility, or any doctor of a specialty."
+        },
+        "toId": {
+          "anyOf": [
+            {
+              "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The clinician's user id or the facility id; null for a specialty."
+        },
+        "urgency": {
+          "enum": [
+            "routine",
+            "soon",
+            "urgent"
+          ]
+        },
+        "toSpecialty": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 100
+        }
+      }
+    }
+  },
+  "required": [
+    "type",
+    "version",
+    "producer",
+    "subject",
+    "data"
+  ]
+}

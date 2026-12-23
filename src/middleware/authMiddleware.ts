@@ -1,3 +1,4 @@
+import { setContextUser } from '../utils/request-context';
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { config } from '../config/env';
@@ -45,6 +46,7 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
     }
 
     req.user = { userId: decoded.userId, userType: session.userType, sessionId: decoded.sid };
+    setContextUser(req.user);
     next();
   } catch (error) {
     next(error);

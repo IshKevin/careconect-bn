@@ -1,3 +1,4 @@
+import { publishEvent } from './events.service';
 import { and, desc, eq } from 'drizzle-orm';
 import { db } from '../config/database';
 import { patientConsents, users } from '../db/schemas';
@@ -149,13 +150,26 @@ export const recordConsent = async (
     return (await getConsentState(actor.userId)).find((item) => item.purpose === purpose)!;
   }
 
-  await db.insert(patientConsents).values({
-    patientUserId: actor.userId,
-    purpose,
-    status: decision,
-    policyVersion: definition.version,
-    recordedBy: actor.userId,
-    ipAddress: context.ipAddress,
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(patientConsents)
+      .values({
+        patientUserId: actor.userId,
+        purpose,
+        status: decision,
+        policyVersion: definition.version,
+        recordedBy: actor.userId,
+        ipAddress: context.ipAddress,
+      })
+      .returning({ consentId: patientConsents.consentId });
+    await publishEvent(
+      {
+        type: decision === 'granted' ? 'consent.granted' : 'consent.withdrawn',
+        subjectId: row.consentId,
+        data: { patientId: actor.userId, purpose, policyVersion: definition.version },
+      },
+      tx,
+    );
   });
 
   return (await getConsentState(actor.userId)).find((item) => item.purpose === purpose)!;

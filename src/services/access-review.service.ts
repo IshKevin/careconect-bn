@@ -4,6 +4,7 @@ import { accessReviewItems, accessReviews, auditLogs, facilityMemberships, userP
 import { assertCanManageFacility, FacilityActor, isPlatformAdmin } from './facility-access.service';
 import { changeMembershipStatus } from './membership.service';
 import { notifyUsers } from './facility-notification.service';
+import { maskEmail } from './delivery-ledger';
 import { AuthorizationError, ConflictError, NotFoundError, ValidationError } from '../utils/errors';
 
 // FA13: a periodic, recorded review of everyone with access to a facility. FA14: the facility's own
@@ -226,7 +227,7 @@ export const facilityAuditTrail = async (actor: FacilityActor, facilityId: strin
         id: log.logId,
         timestamp: log.timestamp,
         action: log.action,
-        actor: { userId: log.userId, name: fullName(firstName, lastName) ?? email, role: details.actorRole ?? null },
+        actor: { userId: log.userId, name: fullName(firstName, lastName) ?? (email ? maskEmail(email) : null), role: details.actorRole ?? null },
         outcome: details.outcome ?? null,
         statusCode: details.statusCode ?? null,
         target: details.target ?? null,

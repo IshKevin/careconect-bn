@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://isanomed.org/contracts/events/appointment.booked.v1.schema.json",
+  "title": "appointment.booked, version 1",
+  "description": "An appointment was booked.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "envelope.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "appointment.booked"
+    },
+    "version": {
+      "const": 1
+    },
+    "producer": {
+      "const": "careconect-bn"
+    },
+    "subject": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "appointment"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "patientId",
+        "doctorId",
+        "facilityId",
+        "scheduledDate",
+        "scheduledTime",
+        "appointmentType"
+      ],
+      "properties": {
+        "patientId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        },
+        "doctorId": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+        },
+        "facilityId": {
+          "anyOf": [
+            {
+              "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scheduledDate": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/LocalDate"
+        },
+        "scheduledTime": {
+          "$ref": "https://isanomed.org/contracts/common/common.v1.schema.json#/$defs/LocalTime"
+        },
+        "appointmentType": {
+          "type": "string",
+          "maxLength": 40
+        }
+      }
+    }
+  },
+  "required": [
+    "type",
+    "version",
+    "producer",
+    "subject",
+    "data"
+  ]
+}

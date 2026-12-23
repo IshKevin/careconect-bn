@@ -167,9 +167,9 @@ const appointmentFilterSchema = z.object({
 const APPOINTMENT_ACTIONS = ['confirm', 'cancel', 'no-show', 'check-in'] as const;
 
 // ---------------------------------------------------------------- public directory (no sign-in)
-router.get('/directory', handle((req) => facilityDirectory(parse(z.object({
+router.get('/directory', handle((req) => Promise.resolve(parse(z.object({
   district: optionalText(100), type: z.enum(FACILITY_TYPES).optional(), q: optionalText(100), specialty: optionalText(100),
-}), req.query) as { district?: string; type?: string; q?: string; specialty?: string }).then((x) => x)));
+}), req.query) as { district?: string; type?: string; q?: string; specialty?: string }).then((f) => facilityDirectory({ district: f.district, facilityType: f.type, q: f.q, specialty: f.specialty }))));
 router.get('/directory/:facilityId', handle((req) => facilityDirectoryEntry(id(req, 'facilityId'))));
 router.get('/directory/services/:serviceId/slots', handle((req) => {
   const q = parse(z.object({ doctorId: uuid, date }), req.query) as { doctorId: string; date: string };

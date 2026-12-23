@@ -126,6 +126,11 @@ export class DoctorController {
     try {
       const { doctorId } = req.params;
       const doctor = await this.doctorService.getDoctor(doctorId);
+      // Contact details only for admins and the doctor themself; other signed-in users see the profile.
+      const viewer = req.user!;
+      if (!['admin', 'super_admin'].includes(viewer.userType) && viewer.userId !== doctor.userId) {
+        doctor.user = { ...doctor.user, email: null as unknown as string, phoneNumber: null as unknown as string };
+      }
       return res
         .setHeader('X-Response-Time', `${Date.now() - startTime}ms`)
         .status(200)
