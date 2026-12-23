@@ -7,6 +7,7 @@ import { ConflictError, NotFoundError, ValidationError } from '../utils/errors';
 import { emailService } from './email.service';
 import { notifyAddress } from './notify.service';
 import { smsConfigured } from './channels/sms';
+import { webLink } from './site-url';
 
 // PA05: a patient keeps up to MAX_CONTACTS emergency contacts. A contact is "verified" only after
 // the contact person confirms through the emailed link; any change to the phone or email undoes that.
@@ -199,7 +200,7 @@ export const sendVerification = async (patientUserId: string, contactId: string)
     .where(eq(userProfiles.userId, patientUserId))
     .limit(1);
   const patientName = profile ? `${profile.firstName} ${profile.lastName}`.trim() : 'An IsanoMed patient';
-  const link = `${config.frontendUrl}/emergency-contact?token=${encodeURIComponent(token)}`;
+  const link = webLink(`/emergency-contact?token=${encodeURIComponent(token)}`);
   // By email when there is one; otherwise by text message (NT02).
   const sent = contact.email
     ? await emailService.sendTemplate({ to: contact.email, template: 'emergency-contact-verify', data: { patientName, link } })

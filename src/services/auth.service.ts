@@ -29,6 +29,7 @@ import {
   rotateSession,
   SessionContext,
 } from './session.service';
+import { webLink } from './site-url';
 
 // Updated interface to include doctorId and patientId
 interface LoginResponse extends UserWithProfile {
@@ -282,7 +283,7 @@ export class AuthService {
     }
 
     const resetToken = this.generateResetToken(user.userId, user.passwordHash);
-    const link = `${config.frontendUrl}/reset-password?token=${encodeURIComponent(resetToken)}`;
+    const link = webLink(`/reset-password?token=${encodeURIComponent(resetToken)}`, user.userType);
 
     // Email failures are logged inside the service and must not reveal whether the account exists.
     await emailService.sendTemplate({

@@ -1,6 +1,5 @@
 import { and, asc, count, desc, eq, isNull, ne } from 'drizzle-orm';
 import { db } from '../config/database';
-import { config } from '../config/env';
 import { logger } from '../config/logger';
 import { appointments, careTeam, doctors, messageThreads, messages, users } from '../db/schemas';
 import { AuthorizationError, ConflictError, NotFoundError } from '../utils/errors';
@@ -8,6 +7,7 @@ import { canReadMedicalRecord } from './access.service';
 import { notify } from './notify.service';
 import { assertVerified, nameOf } from './professional.service';
 import type { Actor } from './clinical-case.service';
+import { webLink } from './site-url';
 
 // CL16 / PC06: messages between a patient and a clinician who cares for them. Every thread belongs
 // to exactly one patient and one clinician. Email notifications say only that a message is waiting.
@@ -74,7 +74,7 @@ const send = async (actor: Actor, t: Thread, body: string) => {
   void notify({
     userId: recipient,
     template: 'new-message',
-    data: { senderName: (await nameOf(actor.userId)) ?? 'Someone', link: `${config.frontendUrl}${path}` },
+    data: { senderName: (await nameOf(actor.userId)) ?? 'Someone', link: webLink(path) },
     link: path,
     dedupeKey: `new-message:${m.messageId}`,
   }).catch((error: unknown) => logger.error('New-message notice failed', { error: error instanceof Error ? error.message : String(error) }));

@@ -1,7 +1,6 @@
 import { eq, and, like, or, sql } from 'drizzle-orm';
 import { db } from '../config/database';
 import { users, userProfiles, doctors, consultations, appointments, invoices } from '../db/schemas';
-import { config } from '../config/env';
 import {
   InvoiceFilters,
   UpdateInvoice,
@@ -17,6 +16,7 @@ import { NotFoundError, ConflictError, ValidationError, AuthorizationError } fro
 import { v4 as uuidv4 } from 'uuid';
 import { hasCareRelationship } from './access.service';
 import { emailService } from './email.service';
+import { webLink } from './site-url';
 
 type CreatedInvoice = InvoiceWithDetails & { notificationSent: boolean };
 
@@ -128,7 +128,7 @@ export class InvoiceService {
       template: 'invoice-issued',
       data: {
         invoiceNumber: invoice.invoiceNumber,
-        link: new URL('/patient/invoices', config.frontendUrl).toString(),
+        link: webLink('/patient/invoices'),
       },
       idempotencyKey: `invoice-issued-${invoice.invoiceId}`,
     });

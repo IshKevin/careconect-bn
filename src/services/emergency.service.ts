@@ -1,7 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { db } from '../config/database';
-import { config } from '../config/env';
 import { logger } from '../config/logger';
 import { beat, registerWorker } from './worker-heartbeat';
 import {
@@ -32,6 +31,7 @@ import { getSettings } from './settings.service';
 import { ageBandFor } from './clinical-content.service';
 import { evaluate, higher, type Evaluation, type Facts } from './rules-engine.service';
 import { assertDispatchConfirmed, caseDispatches, patientDispatchView } from './dispatch.service';
+import { webLink } from './site-url';
 
 // Section 7: emergency cases.
 //
@@ -259,7 +259,7 @@ const notifyResponders = async (c: EmergencyCase, tier: 1 | 2): Promise<number> 
     const result = await emailService.sendTemplateTracked({
       to: r.email,
       template: 'emergency-responder-alert',
-      data: { level: c.level, time: kigaliTime(c.createdAt), link: `${config.frontendUrl}/emergency/cases/${c.caseId}`, tier: String(tier) },
+      data: { level: c.level, time: kigaliTime(c.createdAt), link: webLink(`/emergency/cases/${c.caseId}`), tier: String(tier) },
       idempotencyKey: `em-${c.caseId}-r-${r.userId}-t${tier}-${c.level}`,
     });
     if (result.status === 'accepted') accepted++;
@@ -282,7 +282,7 @@ const notifyResponders = async (c: EmergencyCase, tier: 1 | 2): Promise<number> 
         userId: r.userId,
         label: [r.firstName, r.lastName].filter(Boolean).join(' ') || r.email,
         template: 'emergency-responder-alert',
-        data: { level: c.level, time: kigaliTime(c.createdAt), link: `${config.frontendUrl}/emergency/cases/${c.caseId}` },
+        data: { level: c.level, time: kigaliTime(c.createdAt), link: webLink(`/emergency/cases/${c.caseId}`) },
         dedupeKey: `em-${c.caseId}-r-${r.userId}-t${tier}-${c.level}-sms`,
         sendNow: true,
       });

@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { logger } from '../config/logger';
+import { safeUrl } from '../utils/safe-url';
 
 // Security headers middleware
 export const securityHeaders = (_req: Request, res: Response, next: NextFunction): void => {
@@ -26,7 +27,7 @@ export const ipWhitelist = (allowedIPs: string[]) => {
     if (!allowedIPs.includes(clientIP)) {
       logger.warn('IP not whitelisted', {
         ip: clientIP,
-        url: req.url,
+        url: safeUrl(req.originalUrl),
         method: req.method,
         userAgent: req.get('User-Agent'),
       });
@@ -61,7 +62,7 @@ export const requestSizeLimiter = (maxSize: number) => {
         contentLength,
         maxSize,
         ip: req.ip,
-        url: req.url,
+        url: safeUrl(req.originalUrl),
         method: req.method,
       });
       
@@ -92,7 +93,7 @@ export const validateUserAgent = (req: Request, res: Response, next: NextFunctio
   if (!userAgent) {
     logger.warn('Missing User-Agent header', {
       ip: req.ip,
-      url: req.url,
+      url: safeUrl(req.originalUrl),
       method: req.method,
     });
     
@@ -128,7 +129,7 @@ export const validateUserAgent = (req: Request, res: Response, next: NextFunctio
     logger.warn('Suspicious User-Agent detected', {
       userAgent,
       ip: req.ip,
-      url: req.url,
+      url: safeUrl(req.originalUrl),
       method: req.method,
     });
     
@@ -165,7 +166,7 @@ export const validateApiKey = (req: Request, res: Response, next: NextFunction):
     logger.warn('Invalid API key format', {
       apiKey: apiKey.substring(0, 8) + '...',
       ip: req.ip,
-      url: req.url,
+      url: safeUrl(req.originalUrl),
       method: req.method,
     });
     

@@ -1,0 +1,234 @@
+# Continuous integration (project plan section 15, IN02). Overview and the list of checks that
+# branch protection requires: isanomed-infra/ci-cd/README.md and ci-cd/branch-protection.md.
+#
+# Sibling repositories: the tests read isanomed-contracts and isanomed-clinical from folders next to
+# this one, as on a developer machine. If those repositories are private, add a fine-grained token with
+# read access to them as the secret SIBLING_REPOS_TOKEN.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # Weekly, so new advisories are found even when nothing changes.
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: "22"
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1
+  TRIVY_IMAGE: aquasec/trivy:0.77.0
+
+jobs:
+  secrets:
+    name: secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks (whole history)
+        run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" "$GITLEAKS_IMAGE" git /repo --redact --no-banner --exit-code 1
+
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Not blocking yet: .eslintrc.json extends "@typescript-eslint/recommended" (missing the "plugin:"
+    # prefix), so ESLint stops before checking anything. With the prefix fixed it reports about 1,800
+    # errors. Remove this line, and add "lint" to the required checks, once `npm run lint` passes.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+
+  typecheck:
+    name: typecheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run type-check
+      - name: Compile (the Docker image runs dist/)
+        run: npm run build
+
+  test:
+    name: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: careconect-bn
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: careconect-bn
+          persist-credentials: false
+      # Contract tests (src/tests/events.test.ts) compare src/contracts with isanomed-contracts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/isanomed-contracts
+          ref: main
+          path: isanomed-contracts
+          token: ${{ secrets.SIBLING_REPOS_TOKEN || github.token }}
+          persist-credentials: false
+      # The shared clinical test cases (emergency.test.ts, intake.test.ts) come from isanomed-clinical.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/isanomed-clinical
+          ref: main
+          path: isanomed-clinical
+          token: ${{ secrets.SIBLING_REPOS_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: careconect-bn/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      # The shared-content tests skip when a sibling is missing; fail instead, so a broken checkout is noticed.
+      - run: test -d ../isanomed-contracts/schemas && test -d ../isanomed-clinical/rules
+      # Unit tests need no database (src/tests/setup.ts sets placeholder settings).
+      - run: npx jest --ci
+        env:
+          CONTRACTS_REPO_DIR: ${{ github.workspace }}/isanomed-contracts
+          CLINICAL_CONTENT_DIR: ../isanomed-clinical
+
+  migrations:
+    name: migrations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: upgrade
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d upgrade"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # Test-only values: src/config/env.ts validates these before migrate.js runs.
+      NODE_ENV: test
+      DATABASE_SSL: disable
+      JWT_SECRET: ci-only-jwt-secret-0123456789abcdef
+      JWT_REFRESH_SECRET: ci-only-refresh-secret-0123456789abcdef
+      JWT_RESET_SECRET: ci-only-reset-secret-0123456789abcdef
+      ENCRYPTION_KEY: ci-only-encryption-key-32-chars!
+      ADMIN_URL: postgres://ci:ci-only-password@localhost:5432/upgrade
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Journal is in order and lists every file
+        run: node .github/scripts/check-migrations.mjs src/db/migrations
+      - name: Merged migrations are not edited, renamed or deleted (forward-only)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          changed=$(git diff --name-status --diff-filter=MDR "origin/${BASE_REF}...HEAD" -- 'src/db/migrations/*.sql')
+          if [ -n "$changed" ]; then
+            echo "::error::Existing migrations changed. Add a new migration instead:"
+            echo "$changed"
+            exit 1
+          fi
+      - run: npm run build
+      - name: Fresh database (every migration from 0000)
+        run: |
+          psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE fresh'
+          DATABASE_URL="${ADMIN_URL%/upgrade}/fresh" node dist/db/migrate.js
+      - name: Upgrade from the target branch's schema
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/base"
+          git archive "origin/${BASE_REF}" src/db/migrations | tar -x -C "$RUNNER_TEMP/base"
+          DATABASE_URL="$ADMIN_URL" node .github/scripts/migrate-folder.mjs "$RUNNER_TEMP/base/src/db/migrations"
+          DATABASE_URL="$ADMIN_URL" node dist/db/migrate.js
+      - name: Running migrate again changes nothing
+        run: |
+          before=$(psql "${ADMIN_URL%/upgrade}/fresh" -Atc 'SELECT count(*) FROM drizzle.__drizzle_migrations')
+          DATABASE_URL="${ADMIN_URL%/upgrade}/fresh" node dist/db/migrate.js
+          after=$(psql "${ADMIN_URL%/upgrade}/fresh" -Atc 'SELECT count(*) FROM drizzle.__drizzle_migrations')
+          echo "applied migrations: before=$before after=$after"
+          test "$before" = "$after"
+
+  dependency-audit:
+    name: dependency-audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Not blocking yet: production dependencies have known high and critical advisories (most fixed by
+    # `npm audit fix`). Once clean, remove this line and add "dependency-audit" to the required checks.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Runtime dependencies (high and critical)
+        run: npm audit --omit=dev --audit-level=high
+      - name: All dependencies, for information
+        if: always()
+        run: npm audit --audit-level=high || true
+
+  image-scan:
+    name: image-scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the runtime image
+        run: docker build --target runtime -t careconect-bn:ci .
+      - name: Trivy report (high and critical)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" image \
+            --no-progress --scanners vuln --severity HIGH,CRITICAL --exit-code 0 careconect-bn:ci
+      # Not blocking yet: the current images have critical advisories with fixes available in their
+      # npm packages (the same ones `npm audit` reports). Remove continue-on-error once this passes.
+      - name: Trivy gate (critical with a fix available)
+        continue-on-error: true
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" image \
+            --no-progress --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 careconect-bn:ci

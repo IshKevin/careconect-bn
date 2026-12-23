@@ -14,6 +14,7 @@ import { apiRouter } from './routes';
 import { healthCheck } from './config/database';
 import { httpMetrics, metricsEndpoint } from './services/metrics.service';
 import { apiRateLimit } from './middleware/rateLimit';
+import { safeUrl } from './utils/safe-url';
 
 // Create Express application
 const app = express();
@@ -25,7 +26,7 @@ app.set('trust proxy', 1);
 
 // Apply CORS middleware
 // Content-Disposition is exposed so browsers can read the file name of downloads (FHIR record export).
-app.use(cors({ origin: config.corsOrigin.split(',').map((origin) => origin.trim()), exposedHeaders: ['Content-Disposition'] }));
+app.use(cors({ origin: config.corsOrigins, exposedHeaders: ['Content-Disposition'] }));
 
 // Request ID middleware (must be early in the chain)
 app.use(requestId);
@@ -37,7 +38,7 @@ app.use(apiRateLimit);
 
 // HTTP request logging
 // Query strings are left out: they can hold search text or an email address (IN15).
-morgan.token('path', (req) => (req as express.Request).originalUrl.split('?')[0]);
+morgan.token('path', (req) => safeUrl((req as express.Request).originalUrl));
 if (config.env !== 'test') {
   app.use(morgan(config.env === 'production'
     ? ':remote-addr - :remote-user [:date[clf]] ":method :path HTTP/:http-version" :status :res[content-length] ":user-agent" :response-time ms'

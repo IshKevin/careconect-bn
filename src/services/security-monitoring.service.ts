@@ -7,13 +7,13 @@
  */
 import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { db } from '../config/database';
-import { config } from '../config/env';
 import { logger } from '../config/logger';
 import { securityEvents, users } from '../db/schemas';
 import { recordSecurityEvent } from './metrics.service';
 import { notify } from './notify.service';
 import { beat, registerWorker } from './worker-heartbeat';
 import { ConflictError, NotFoundError } from '../utils/errors';
+import { webLink } from './site-url';
 
 export const THRESHOLDS = {
   /** Failed sign-ins from one IP in WINDOW, across at least GUESS_ACCOUNTS different accounts. */
@@ -106,7 +106,7 @@ const escalate = async (eventId: string, finding: Finding) => {
     .select({ userId: users.userId })
     .from(users)
     .where(and(inArray(users.userType, ['admin', 'super_admin']), eq(users.accountStatus, 'active')));
-  const link = `${config.frontendUrl}/admin/security`;
+  const link = webLink('/admin/security');
   await Promise.all(
     admins.map((a) =>
       notify({

@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { validationResult, ValidationChain } from 'express-validator';
 import { responseHelpers } from '../utils/response';
 import { logger } from '../config/logger';
+import { safeUrl } from '../utils/safe-url';
 
 // Validation middleware to handle express-validator results
 export const validateRequest = (req: Request, res: Response, next: NextFunction): void => {
@@ -22,7 +23,7 @@ export const validateRequest = (req: Request, res: Response, next: NextFunction)
     logger.warn('Validation failed', {
       requestId,
       method: req.method,
-      url: req.url,
+      url: safeUrl(req.originalUrl),
       ip: req.ip,
       userId: (req as any).user?.userId,
       errors: formattedErrors,

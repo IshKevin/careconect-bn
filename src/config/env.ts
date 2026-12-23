@@ -11,6 +11,11 @@ const envSchema = z.object({
   PUBLIC_API_URL: z.string().url().optional(),
   PARTNER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
   CORS_ORIGIN: z.string().default('http://localhost:3001'),
+  // Section 2.2: one web address per audience. Each falls back to FRONTEND_URL when unset.
+  PATIENT_APP_URL: z.string().url().optional(),
+  CLINICAL_APP_URL: z.string().url().optional(),
+  FACILITY_APP_URL: z.string().url().optional(),
+  ADMIN_APP_URL: z.string().url().optional(),
 
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   DB_MAX_CONNECTIONS: z.string().transform(Number).default('20'),
@@ -162,6 +167,21 @@ if (parsed.AI_SERVICE_URL && !parsed.AI_SERVICE_TOKEN) {
 
 const envVars = parsed;
 
+const trimSlash = (url: string) => url.replace(/\/$/, '');
+const sites = {
+  app: trimSlash(envVars.PATIENT_APP_URL ?? envVars.FRONTEND_URL),
+  clinical: trimSlash(envVars.CLINICAL_APP_URL ?? envVars.FRONTEND_URL),
+  facility: trimSlash(envVars.FACILITY_APP_URL ?? envVars.FRONTEND_URL),
+  admin: trimSlash(envVars.ADMIN_APP_URL ?? envVars.FRONTEND_URL),
+};
+// Browsers on any of the web addresses may call the API, plus whatever CORS_ORIGIN lists.
+const corsOrigins = [
+  ...new Set([
+    ...envVars.CORS_ORIGIN.split(',').map((origin) => origin.trim()).filter(Boolean),
+    ...Object.values(sites).map((url) => new URL(url).origin),
+  ]),
+];
+
 export const config = {
   env: envVars.NODE_ENV,
   port: envVars.PORT,
@@ -171,6 +191,8 @@ export const config = {
   publicApiUrl: envVars.PUBLIC_API_URL?.replace(/\/$/, ''),
   partnerTimeoutMs: envVars.PARTNER_TIMEOUT_MS,
   corsOrigin: envVars.CORS_ORIGIN,
+  corsOrigins,
+  sites,
 
   database: {
     url: envVars.DATABASE_URL,

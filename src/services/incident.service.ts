@@ -1,6 +1,5 @@
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../config/database';
-import { config } from '../config/env';
 import { logger } from '../config/logger';
 import {
   safetyIncidentEvents,
@@ -14,6 +13,7 @@ import {
 } from '../db/schemas';
 import { AuthorizationError, ConflictError, NotFoundError, ValidationError } from '../utils/errors';
 import { emailService } from './email.service';
+import { webLink } from './site-url';
 
 // AD11: safety incidents. Clinicians, facility staff and admins report them; a platform admin
 // triages each one to an accountable owner (an active platform admin). The incident then moves
@@ -57,7 +57,7 @@ const alertAdmins = async (incident: SafetyIncident) => {
       .select({ email: users.email })
       .from(users)
       .where(and(inArray(users.userType, ['admin', 'super_admin']), eq(users.accountStatus, 'active')));
-    const link = `${config.frontendUrl}/admin/incidents/${incident.incidentId}`;
+    const link = webLink(`/admin/incidents/${incident.incidentId}`);
     await Promise.all(admins.map((a) =>
       emailService.sendTemplate({ to: a.email, template: 'incident-alert', data: { number: String(incident.number), severity: incident.severity, link } })));
   } catch (error) {

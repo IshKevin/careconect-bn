@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { logger } from '../config/logger';
 import { createErrorResponse } from '../utils/response';
+import { safeUrl } from '../utils/safe-url';
 
 // 404 Not Found handler middleware
 export const notFoundHandler = (req: Request, res: Response, _next: NextFunction): void => {
@@ -11,7 +12,7 @@ export const notFoundHandler = (req: Request, res: Response, _next: NextFunction
   logger.warn('Route not found', {
     requestId,
     method: req.method,
-    url: req.url,
+    url: safeUrl(req.originalUrl),
     ip: req.ip,
     userAgent: req.get('User-Agent'),
     userId: (req as any).user?.userId,
@@ -20,11 +21,11 @@ export const notFoundHandler = (req: Request, res: Response, _next: NextFunction
   // Create error response
   const response = createErrorResponse(
     'NOT_FOUND',
-    `Route ${req.method} ${req.url} not found`,
+    `Route ${req.method} ${safeUrl(req.originalUrl)} not found`,
     [
       {
         method: req.method,
-        path: req.url,
+        path: safeUrl(req.originalUrl),
         suggestion: 'Check the API documentation for available endpoints',
       },
     ],

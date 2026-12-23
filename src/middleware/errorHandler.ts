@@ -13,6 +13,7 @@ import {
   PG_INVALID_TEXT_REPRESENTATION,
 } from '../utils/errors';
 import { createErrorResponse } from '../utils/response';
+import { safeUrl } from '../utils/safe-url';
 // import { ValidationError } from 'express-validator'; // Not used directly
 
 // Error handler middleware
@@ -28,7 +29,7 @@ export const errorHandler = (
   const errorInfo = {
     requestId,
     method: req.method,
-    url: req.url,
+    url: safeUrl(req.originalUrl),
     ip: req.ip,
     userAgent: req.get('User-Agent'),
     userId: (req as any).user?.userId,

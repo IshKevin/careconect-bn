@@ -8,6 +8,7 @@ import { emailSendStats, emailService } from './email.service';
 import { workerHeartbeats } from './worker-heartbeat';
 import { recordCheckStates } from './metrics.service';
 import { breakerOpen } from './ai-client.service';
+import { webLink } from './site-url';
 
 /**
  * AD13: service health. Each check answers ok / degraded / down, or says it is not set up
@@ -181,7 +182,7 @@ const emailAdmins = async (check: CheckResult, state: string) => {
     .select({ email: users.email })
     .from(users)
     .where(and(inArray(users.userType, ['admin', 'super_admin']), eq(users.accountStatus, 'active')));
-  const link = `${config.frontendUrl}/admin/monitoring`;
+  const link = webLink('/admin/monitoring');
   await Promise.all(
     admins.map((a) => emailService.sendTemplate({ to: a.email, template: 'service-alert', data: { check: check.label, state, detail: check.detail, link } })),
   );

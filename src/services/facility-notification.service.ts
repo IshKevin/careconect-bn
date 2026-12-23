@@ -1,6 +1,5 @@
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../config/database';
-import { config } from '../config/env';
 import { logger } from '../config/logger';
 import { facilities, facilityMemberships, facilityNotifications, users } from '../db/schemas';
 import type { MembershipRole } from '../db/schemas/organizations';
@@ -8,6 +7,7 @@ import { emailService } from './email.service';
 import { notify } from './notify.service';
 import { assertCanManageFacility, FacilityActor } from './facility-access.service';
 import { NotFoundError } from '../utils/errors';
+import { webLink } from './site-url';
 
 // FA12: operational notices to facility staff. Each notice is stored first (so it shows in the app
 // even if email fails), then emailed; the email's state is tracked until the provider confirms it.
@@ -45,7 +45,7 @@ export const notifyUsers = async (facilityId: string, userIds: string[], notice:
   if (unique.length === 0) return [];
   try {
     const [facility] = await db.select({ name: facilities.name }).from(facilities).where(eq(facilities.facilityId, facilityId)).limit(1);
-    const link = `${config.frontendUrl}${notice.path ?? `/facility/${facilityId}`}`;
+    const link = webLink(notice.path ?? `/facility/${facilityId}`, 'staff');
     const rows = await db
       .insert(facilityNotifications)
       .values(unique.map((recipientUserId) => ({

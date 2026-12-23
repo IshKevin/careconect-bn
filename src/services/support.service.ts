@@ -1,6 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../config/database';
-import { config } from '../config/env';
 import { logger } from '../config/logger';
 import {
   supportTicketEvents,
@@ -14,6 +13,7 @@ import {
 } from '../db/schemas';
 import { AuthorizationError, ConflictError, NotFoundError, ValidationError } from '../utils/errors';
 import { emailService } from './email.service';
+import { webLink } from './site-url';
 
 // AD10: support tickets. Anyone signed in can open one; platform admins work the queue. A ticket is
 // resolved only with an owner and an outcome (also enforced in the database). Requesters see public
@@ -30,9 +30,11 @@ const nameOf = async (ids: (string | null)[]) => {
   return new Map(rows.map((r) => [r.userId, `${r.f ?? ''} ${r.l ?? ''}`.trim()]));
 };
 
-const tell = async (ticket: SupportTicket, title: string, link: string) => {
+const tell = async (ticket: SupportTicket, title: string) => {
   try {
-    const [u] = await db.select({ email: users.email }).from(users).where(eq(users.userId, ticket.requesterUserId)).limit(1);
+    const [u] = await db.select({ email: users.email, userType: users.userType }).from(users).where(eq(users.userId, ticket.requesterUserId)).limit(1);
+    // Requesters read their request on their own site (section 2.2).
+    const link = webLink(`/support/${ticket.ticketId}`, u?.userType);
     if (u) await emailService.sendTemplate({ to: u.email, template: 'support-update', data: { number: String(ticket.number), title, link } });
   } catch (error) {
     logger.error('Support email failed', { ticketId: ticket.ticketId, error: error instanceof Error ? error.message : String(error) });
@@ -211,7 +213,7 @@ export const supportMessage = async (actor: Actor, ticketId: string, input: { me
     });
     await tx.update(supportTickets).set({ status, updatedAt: new Date() }).where(eq(supportTickets.ticketId, ticketId));
   });
-  if (!internal) void tell(t, 'Support replied', `${config.frontendUrl}/support/${ticketId}`);
+  if (!internal) void tell(t, 'Support replied');
   return ticketDetail(actor, ticketId);
 };
 
@@ -228,7 +230,7 @@ export const resolveTicket = async (actor: Actor, ticketId: string, input: { out
     await tx.update(supportTickets).set({ status, outcome: input.outcome.trim(), resolvedAt: now, updatedAt: now }).where(eq(supportTickets.ticketId, ticketId));
     await event(tx, ticketId, status, actor.userId, { message: input.outcome.trim(), fromStatus: t.status, toStatus: status });
   });
-  void tell(t, status === 'closed' ? 'Your request was closed' : 'Your request was resolved', `${config.frontendUrl}/support/${ticketId}`);
+  void tell(t, status === 'closed' ? 'Your request was closed' : 'Your request was resolved');
   return ticketDetail(actor, ticketId);
 };
 

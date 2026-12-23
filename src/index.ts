@@ -26,7 +26,7 @@ const startServer = async (): Promise<void> => {
 
     // Start the server
     const server = createServer(app);
-    attachVideoSignaling(server, config.corsOrigin.split(',').map((origin) => origin.trim()));
+    attachVideoSignaling(server, config.corsOrigins);
 
     server.listen(config.port, () => {
       logger.info('Server started successfully', {

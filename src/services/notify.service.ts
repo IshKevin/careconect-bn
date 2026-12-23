@@ -20,6 +20,7 @@ import {
   type NotificationCategory,
   type NotificationTemplate,
 } from './notification-templates';
+import { webLink } from './site-url';
 
 // Section 14: the notification layer.
 //
@@ -367,7 +368,7 @@ const escalate = async (d: Record<string, unknown>) => {
   const [claimed] = await rows(sql`UPDATE notification_deliveries SET escalated_at = now() WHERE delivery_id = ${String(d.delivery_id)} AND escalated_at IS NULL RETURNING delivery_id`);
   if (!claimed) return;
   const admins = await rows<{ user_id: string }>(sql`SELECT user_id FROM users WHERE user_type IN ('admin', 'super_admin') AND account_status = 'active'`);
-  const link = `${config.frontendUrl}/admin/notifications?status=failed`;
+  const link = webLink('/admin/notifications?status=failed');
   for (const a of admins) {
     await notify({
       userId: a.user_id,

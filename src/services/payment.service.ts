@@ -11,6 +11,7 @@ import { AuthorizationError, NotFoundError, PaymentError, ValidationError } from
 import { PesapalClient, PesapalTransactionStatus } from './pesapal.client';
 import { emailService } from './email.service';
 import { assertEmailVerified, canActForPatient } from './access.service';
+import { webLink } from './site-url';
 
 // ─── Validation ───────────────────────────────────────────────────────────────
 
@@ -108,7 +109,7 @@ export class PaymentService {
 
     // After checkout Pesapal sends the browser back here. Sponsors cannot open patient pages, so they get their own.
     const callbackUrl =
-      requester.userType === 'sponsor' ? new URL('/sponsor/invoices/return', config.frontendUrl).toString() : config.pesapal.callbackUrl;
+      requester.userType === 'sponsor' ? webLink('/sponsor/invoices/return') : config.pesapal.callbackUrl;
 
     const txRef = uuidv4();
     await db.insert(paymentTransactions).values({
