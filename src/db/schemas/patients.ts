@@ -3,7 +3,7 @@ import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { users } from './users';
 
-export const RECORD_SOURCES = ['patient', 'clinician', 'import'] as const;
+export const RECORD_SOURCES = ['patient', 'clinician', 'import', 'document'] as const;
 export type RecordSource = (typeof RECORD_SOURCES)[number];
 export type VerificationStatus = 'unverified' | 'verified';
 
@@ -54,6 +54,8 @@ export const patientMedicalHistory = pgTable('patient_medical_history', {
   verificationStatus: varchar('verification_status', { length: 20 }).$type<VerificationStatus>().notNull().default('unverified'),
   verifiedBy: uuid('verified_by').references((): AnyPgColumn => users.userId, { onDelete: 'set null' }),
   verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  // AI11: set when the entry was added from an accepted document extraction item.
+  sourceDocumentId: uuid('source_document_id'),
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
@@ -75,6 +77,8 @@ export const patientAllergies = pgTable('patient_allergies', {
   verificationStatus: varchar('verification_status', { length: 20 }).$type<VerificationStatus>().notNull().default('unverified'),
   verifiedBy: uuid('verified_by').references((): AnyPgColumn => users.userId, { onDelete: 'set null' }),
   verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  // AI11: set when the entry was added from an accepted document extraction item.
+  sourceDocumentId: uuid('source_document_id'),
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });
@@ -100,6 +104,8 @@ export const patientMedications = pgTable('patient_medications', {
   verificationStatus: varchar('verification_status', { length: 20 }).$type<VerificationStatus>().notNull().default('unverified'),
   verifiedBy: uuid('verified_by').references((): AnyPgColumn => users.userId, { onDelete: 'set null' }),
   verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  // AI11: set when the entry was added from an accepted document extraction item.
+  sourceDocumentId: uuid('source_document_id'),
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });

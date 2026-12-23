@@ -19,7 +19,8 @@
     "test:coverage": "jest --coverage",
     "type-check": "tsc --noEmit",
     "pesapal:register-ipn": "tsx src/scripts/register-pesapal-ipn.ts",
-    "check:integrations": "tsx src/scripts/check-integrations.ts"
+    "check:integrations": "tsx src/scripts/check-integrations.ts",
+    "sensor:evaluate": "tsx src/scripts/sensor-evaluate.ts"
   },
   "keywords": [
     "healthcare",

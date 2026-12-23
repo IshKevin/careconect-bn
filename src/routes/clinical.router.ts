@@ -267,7 +267,7 @@ router.put(
   auditActivity,
   wrap((req) => updatePrescription(me(req), id(req, 'prescriptionId'), parse(z.object({ items: z.array(itemSchema).min(1).max(20), notes: z.string().trim().max(1000).optional() }), req.body) as never)),
 );
-router.post('/prescriptions/:prescriptionId/sign', requireAuth, clinician, auditActivity, wrap((req) => signPrescription(me(req), id(req, 'prescriptionId'), parse(z.object({ password: z.string().min(1) }), req.body) as never)));
+router.post('/prescriptions/:prescriptionId/sign', requireAuth, clinician, auditActivity, wrap((req) => signPrescription(me(req), id(req, 'prescriptionId'), parse(z.object({ password: z.string().min(1), safetyOverrideReason: z.string().trim().min(1).max(1000).optional() }), req.body) as never)));
 router.post('/prescriptions/:prescriptionId/cancel', requireAuth, clinicianOrAdmin, auditActivity, wrap((req) => cancelPrescription(me(req), id(req, 'prescriptionId'), parse(z.object({ reason: text(500) }), req.body) as never)));
 router.get(
   '/prescriptions/verify/:code',

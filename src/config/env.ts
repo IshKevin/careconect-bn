@@ -111,6 +111,23 @@ const envSchema = z.object({
   ALLOW_DRAFT_CLINICAL_CONTENT: z.enum(['true', 'false']).optional(),
   RED_FLAG_RULES: z.string().default('emergency/red-flags@0.1.0'),
   VITAL_SIGN_RULES: z.string().default('measurements/vital-signs@0.1.0'),
+  // EM16: allergy and interaction checks for prescribing and dispensing (isanomed-clinical/rules/medication-safety).
+  MEDICATION_SAFETY_RULES: z.string().regex(/^medication-safety\/[a-z0-9-]+@\d+\.\d+\.\d+$/).default('medication-safety/medication-checks@0.1.0'),
+  // EM04 / PD09: crisis rules, the wellbeing check-in and the crisis screen's words (isanomed-clinical).
+  CRISIS_RULES: z.string().default('crisis/crisis-pathway@0.1.0'),
+  WELLBEING_CHECKIN: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/).default('wellbeing-checkin@0.1.0'),
+  CRISIS_SUPPORT_CONTENT: z.string().regex(/^\d+\.\d+\.\d+$/).default('0.1.0'),
+  // EM17: trend rules (isanomed-clinical/rules/trends). Findings go to the care team for review.
+  TREND_RULES: z.string().regex(/^trends\/[a-z0-9-]+@\d+\.\d+\.\d+$/).default('trends/reading-trends@0.1.0'),
+  // PB07: integrations patients may import readings from, comma separated (health_connect).
+  // DRAFT owner decision: unset means health_connect outside production and none in production.
+  APPROVED_DEVICE_INTEGRATIONS: z.string().optional(),
+  // EM18 (exploration): fall / no-response alerts. Off everywhere unless 'true'; even then an alert is
+  // raised only with an approval record of measured performance for SENSOR_ALERT_CONFIG.
+  SENSOR_ALERTS_ENABLED: z.enum(['true', 'false']).default('false'),
+  SENSOR_ALERT_CONFIG: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/).default('sensor-alerts@0.1.0'),
+  // AI11: what may be extracted from uploaded documents (isanomed-clinical/clinical-content).
+  DOCUMENT_EXTRACTION_LIST: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/).default('document-extraction@0.1.0'),
   // EM13: how often unacknowledged emergency alerts are checked for escalation (0 turns it off).
   ESCALATION_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(60),
   // AD13: how often the alert worker runs the service checks (0 turns it off).
@@ -316,6 +333,22 @@ export const config = {
     intakesPerPatientPerDay: envVars.INTAKES_PER_PATIENT_PER_DAY,
     redFlagRules: envVars.RED_FLAG_RULES,
     vitalSignRules: envVars.VITAL_SIGN_RULES,
+    medicationSafetyRules: envVars.MEDICATION_SAFETY_RULES,
+    crisisRules: envVars.CRISIS_RULES,
+    wellbeingCheckin: envVars.WELLBEING_CHECKIN,
+    crisisSupportVersion: envVars.CRISIS_SUPPORT_CONTENT,
+    trendRules: envVars.TREND_RULES,
+    sensorAlertConfig: envVars.SENSOR_ALERT_CONFIG,
+    documentExtractionList: envVars.DOCUMENT_EXTRACTION_LIST,
+  },
+  devices: {
+    approvedIntegrations: (envVars.APPROVED_DEVICE_INTEGRATIONS ?? (envVars.NODE_ENV === 'production' ? '' : 'health_connect'))
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  },
+  sensorAlerts: {
+    enabled: envVars.SENSOR_ALERTS_ENABLED === 'true',
   },
   events: {
     consumers: (envVars.EVENT_CONSUMERS ?? '')

@@ -54,6 +54,14 @@ export const patientMeasurements = pgTable('patient_measurements', {
   notes: text('notes'),
   // IN17: made on the phone for a record created offline; a repeat with the same ID is not saved twice.
   clientRecordId: uuid('client_record_id'),
+  // PB07: readings imported from an approved integration (source 'import'). Null for manual readings.
+  importIntegration: varchar('import_integration', { length: 40 }),
+  importDevice: varchar('import_device', { length: 200 }),
+  importApp: varchar('import_app', { length: 200 }),
+  deviceReadingId: varchar('device_reading_id', { length: 200 }),
+  receivedAt: timestamp('received_at', { withTimezone: true }),
+  quality: varchar('quality', { length: 20 }),
+  qualityConfidence: numeric('quality_confidence', { precision: 4, scale: 3 }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex('patient_measurements_client_record_unique').on(t.patientUserId, t.clientRecordId)]);
 

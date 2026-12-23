@@ -15,7 +15,7 @@ import { getSettings } from './settings.service';
 const sourceId = z.string().regex(/^(concern|profile|answer:[a-z0-9_]{1,64})$/);
 
 const traceSchema = z.object({
-  capability: z.enum(['extract', 'interview', 'summary']),
+  capability: z.enum(['extract', 'interview', 'summary', 'explain', 'documents']),
   requestId: z.string(),
   model: z.string(),
   promptVersion: z.string(),
@@ -59,22 +59,55 @@ export const summaryResultSchema = z.object({
 });
 export type SummaryResult = z.infer<typeof summaryResultSchema>;
 
+// AI08: an approved text rewritten in plainer words. Every sentence quotes the passage it rests on.
+export const explainResultSchema = z.object({
+  sentences: z.array(z.object({ text: z.string().min(1).max(400), sourceQuote: z.string().min(1).max(400) })).min(1).max(40),
+  notice: z.string().min(1),
+});
+export type ExplainResult = z.infer<typeof explainResultSchema>;
+
+// AI11: candidate items read from one document, each with its page and an exact quote.
+export const documentsResultSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        kind: z.string().regex(/^[a-z_]{1,40}$/),
+        text: z.string().min(1).max(200),
+        detail: z.string().max(200).nullable().optional(),
+        page: z.number().int().min(1),
+        sourceQuote: z.string().min(1).max(300),
+        quoteChecked: z.boolean(),
+      }),
+    )
+    .max(50),
+  pages: z.number().int().min(1),
+  textLayer: z.boolean(),
+  notice: z.string().min(1),
+});
+export type DocumentsResult = z.infer<typeof documentsResultSchema>;
+
 const resultSchemas = {
   extract: extractResultSchema,
   interview: interviewResultSchema,
   summary: summaryResultSchema,
+  explain: explainResultSchema,
+  documents: documentsResultSchema,
 } as const;
 
 const paths: Record<AiCapability, string> = {
   extract: '/v1/extract',
   interview: '/v1/interview/next',
   summary: '/v1/summary',
+  explain: '/v1/explain',
+  documents: '/v1/documents/extract',
 };
 
-const killSwitch: Record<AiCapability, 'aiExtractEnabled' | 'aiInterviewEnabled' | 'aiSummaryEnabled'> = {
+const killSwitch: Record<AiCapability, 'aiExtractEnabled' | 'aiInterviewEnabled' | 'aiSummaryEnabled' | 'aiExplainEnabled' | 'aiDocumentsEnabled'> = {
   extract: 'aiExtractEnabled',
   interview: 'aiInterviewEnabled',
   summary: 'aiSummaryEnabled',
+  explain: 'aiExplainEnabled',
+  documents: 'aiDocumentsEnabled',
 };
 
 type ResultOf<C extends AiCapability> = z.infer<(typeof resultSchemas)[C]>;
@@ -131,7 +164,7 @@ export const aiCapabilityAvailable = async (capability: AiCapability): Promise<b
 export const callAi = async <C extends AiCapability>(
   capability: C,
   body: Record<string, unknown>,
-  meta: { intakeId: string; patientUserId: string; contentVersion: string },
+  meta: { intakeId: string | null; patientUserId: string; contentVersion: string },
   /**
    * Backend-side checks on top of the schema (e.g. source ids must exist). Returns the result to
    * store, with items it removed counted; or null when nothing usable is left.

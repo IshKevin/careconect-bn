@@ -1,0 +1,96 @@
+{
+  "synthetic": true,
+  "note": "Made-up labelled events to exercise the evaluation harness. Not real sensor data, not a measurement of any detector.",
+  "events": [
+    {
+      "kind": "fall",
+      "confidence": 0.95,
+      "cancelledByPatient": false,
+      "actual": true
+    },
+    {
+      "kind": "fall",
+      "confidence": 0.9,
+      "cancelledByPatient": false,
+      "actual": true
+    },
+    {
+      "kind": "fall",
+      "confidence": 0.85,
+      "cancelledByPatient": false,
+      "actual": true
+    },
+    {
+      "kind": "fall",
+      "confidence": 0.7,
+      "cancelledByPatient": false,
+      "actual": true
+    },
+    {
+      "kind": "fall",
+      "confidence": 0.82,
+      "cancelledByPatient": false,
+      "actual": false
+    },
+    {
+      "kind": "fall",
+      "confidence": 0.6,
+      "cancelledByPatient": false,
+      "actual": false
+    },
+    {
+      "kind": "fall",
+      "confidence": 0.4,
+      "cancelledByPatient": false,
+      "actual": false
+    },
+    {
+      "kind": "fall",
+      "confidence": 0.92,
+      "cancelledByPatient": true,
+      "actual": false
+    },
+    {
+      "kind": "fall",
+      "confidence": 0.3,
+      "cancelledByPatient": false,
+      "actual": false
+    },
+    {
+      "kind": "fall",
+      "confidence": 0.88,
+      "cancelledByPatient": false,
+      "actual": true
+    },
+    {
+      "kind": "no_response",
+      "confidence": null,
+      "cancelledByPatient": false,
+      "actual": true
+    },
+    {
+      "kind": "no_response",
+      "confidence": null,
+      "cancelledByPatient": false,
+      "actual": true
+    },
+    {
+      "kind": "no_response",
+      "confidence": null,
+      "cancelledByPatient": true,
+      "actual": false
+    },
+    {
+      "kind": "no_response",
+      "confidence": null,
+      "cancelledByPatient": false,
+      "actual": false
+    },
+    {
+      "kind": "no_response",
+      "confidence": null,
+      "cancelledByPatient": true,
+      "actual": true
+    }
+  ]
+}

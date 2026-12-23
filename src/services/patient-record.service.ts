@@ -18,6 +18,7 @@ import {
 } from '../db/schemas';
 import { NotFoundError, ValidationError } from '../utils/errors';
 import { MEASUREMENT_TYPES } from './measurement.service';
+import { LIFESTYLE_SPEC, lifestyleForTimeline } from './patient-wellbeing.service';
 
 // PA02/PA03: a clinician confirms (or un-confirms) an item the patient recorded.
 // PB02: the patient's health timeline.  PA07: who accessed the patient's record.
@@ -64,7 +65,7 @@ export const setRecordVerification = async (
 export interface TimelineEvent {
   /** Stable and unique: the kind of record and its ID, so an event never appears twice. */
   id: string;
-  kind: 'appointment' | 'consultation' | 'measurement' | 'symptom_checkin' | 'care_plan' | 'condition' | 'allergy' | 'medication';
+  kind: 'appointment' | 'consultation' | 'measurement' | 'symptom_checkin' | 'care_plan' | 'condition' | 'allergy' | 'medication' | 'lifestyle';
   occurredAt: string;
   title: string;
   detail: string | null;
@@ -75,7 +76,14 @@ export interface TimelineEvent {
 const iso = (value: Date | string | null | undefined) => (value ? new Date(value).toISOString() : new Date(0).toISOString());
 const doctorName = (first?: string | null, last?: string | null) => (first || last ? `Dr. ${[first, last].filter(Boolean).join(' ')}` : 'your doctor');
 
-export const getTimeline = async (patientUserId: string, options: { before?: Date; limit?: number } = {}) => {
+/**
+ * audience: PB06 lifestyle records appear only for kinds the patient turned on, and for clinicians
+ * only when the patient shared them. Defaults to 'clinician' (the stricter view).
+ */
+export const getTimeline = async (
+  patientUserId: string,
+  options: { before?: Date; limit?: number; audience?: 'patient' | 'clinician' } = {},
+) => {
   const limit = Math.min(Math.max(options.limit ?? 30, 1), 100);
   const before = options.before ?? new Date(Date.now() + 366 * 86_400_000);
   const [patient] = await db.select({ patientId: patients.patientId }).from(patients).where(eq(patients.userId, patientUserId)).limit(1);
@@ -153,7 +161,8 @@ export const getTimeline = async (patientUserId: string, options: { before?: Dat
           .orderBy(desc(patientMedications.createdAt))
           .limit(limit)
       : Promise.resolve([]),
-  ]);
+  ]);  const lifestyle = await lifestyleForTimeline(patientUserId, options.audience ?? 'clinician', before, limit).catch(() => []);
+
 
   const statusWord: Record<string, string> = {
     scheduled: 'Appointment booked',
@@ -237,6 +246,16 @@ export const getTimeline = async (patientUserId: string, options: { before?: Dat
       detail: [m.medicationName, m.dosage].filter(Boolean).join(' · '),
       source: m.source,
       link: '/patient/medications',
+    })),
+    ...lifestyle.map((e) => ({
+      id: `lifestyle:${e.entryId}`,
+      kind: 'lifestyle' as const,
+      occurredAt: iso(e.createdAt),
+      title: LIFESTYLE_SPEC[e.kind]?.label ?? 'Wellbeing record',
+      detail: `${Number(e.value)} ${LIFESTYLE_SPEC[e.kind]?.unitLabel ?? e.unit} · ${String(e.recordedOn)}`,
+      source: 'patient',
+      // Recorded in the mobile app only; the web apps have no page for them.
+      link: null,
     })),
   ];
 

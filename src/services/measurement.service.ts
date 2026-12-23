@@ -6,6 +6,7 @@ import { logger } from '../config/logger';
 import { evaluate, type Evaluation } from './rules-engine.service';
 import { patientProfile, raiseSignal, type PatientProfile } from './emergency.service';
 import { getSettings } from './settings.service';
+import { checkTrendsSafely } from './trend.service';
 
 // PB04/PB05: manual measurements.
 //
@@ -101,6 +102,23 @@ export interface MeasurementInput {
   notes?: string;
   /** IN17: made on the phone; a repeat with the same ID returns the reading already saved. */
   clientRecordId?: string;
+  /** PB07: set for readings imported from an approved integration (source 'import'). */
+  imported?: ImportedFrom;
+}
+
+export const READING_QUALITIES = ['automatic', 'active', 'manual_entry', 'unknown'] as const;
+export type ReadingQuality = (typeof READING_QUALITIES)[number];
+
+/** PB07: where an imported reading came from, and how it was measured. */
+export interface ImportedFrom {
+  integration: string;
+  deviceReadingId: string;
+  device?: string | null;
+  app?: string | null;
+  /** How the source recorded it: by the device on its own, during an active session, typed in, or not said. */
+  quality: ReadingQuality;
+  /** The source's confidence in the value (0 to 1), when it gives one. */
+  confidence?: number | null;
 }
 
 /** Validates a reading and works out its flag. Exported for unit tests. */
@@ -143,7 +161,19 @@ export const assessMeasurement = (
 // raiseSignal is idempotent per reading, so no second emergency signal is made. A different reading
 // under the same ID is refused (409) rather than answered with the old one.
 const savedEarlier = async (patientUserId: string, input: MeasurementInput, measuredAt: Date) => {
-  const [row] = input.clientRecordId
+  const [row] = input.imported
+    ? await db
+        .select()
+        .from(patientMeasurements)
+        .where(
+          and(
+            eq(patientMeasurements.patientUserId, patientUserId),
+            eq(patientMeasurements.importIntegration, input.imported.integration),
+            eq(patientMeasurements.deviceReadingId, input.imported.deviceReadingId),
+          ),
+        )
+        .limit(1)
+    : input.clientRecordId
     ? await db
         .select()
         .from(patientMeasurements)
@@ -169,11 +199,14 @@ const savedEarlier = async (patientUserId: string, input: MeasurementInput, meas
 const MAX_FUTURE_MS = 10 * 60_000;
 const MAX_AGE_MS = 5 * 365 * 86_400_000;
 
-export const addMeasurement = async (
+/** Saves a reading; `inserted` is false when it was a repeat of one already saved (IN17, PB07). */
+export const saveMeasurement = async (
   patientUserId: string,
   input: MeasurementInput,
-  recordedBy: { userId: string; source: 'patient' | 'clinician' },
+  recordedBy: { userId: string; source: 'patient' | 'clinician' | 'import' },
+  options: { skipTrends?: boolean } = {},
 ) => {
+  if ((recordedBy.source === 'import') !== Boolean(input.imported)) throw new ValidationError('Imported readings need their source details');
   const measuredAt = new Date(input.measuredAt);
   if (Number.isNaN(measuredAt.getTime())) throw new ValidationError('Enter when the reading was taken');
   if (measuredAt.getTime() > Date.now() + MAX_FUTURE_MS) throw new ValidationError('The reading time cannot be in the future');
@@ -194,10 +227,23 @@ export const addMeasurement = async (
       recordedBy: recordedBy.userId,
       notes: input.notes || null,
       clientRecordId: input.clientRecordId ?? null,
+      ...(input.imported
+        ? {
+            importIntegration: input.imported.integration,
+            importDevice: input.imported.device || null,
+            importApp: input.imported.app || null,
+            deviceReadingId: input.imported.deviceReadingId,
+            receivedAt: new Date(),
+            quality: input.imported.quality,
+            qualityConfidence: input.imported.confidence === undefined || input.imported.confidence === null ? null : String(input.imported.confidence),
+          }
+        : {}),
     })
     .onConflictDoNothing()
     .returning();
   const created = inserted ?? (await savedEarlier(patientUserId, input, measuredAt));
+  // EM17: a new reading may complete a trend for the care team to review (never blocks saving).
+  if (inserted && !options.skipTrends) await checkTrendsSafely(patientUserId, [input.type]);
 
   // EM05: a dangerous reading opens (or joins) an emergency case for responders to review.
   let emergencyCaseId: string | null = null;
@@ -224,8 +270,13 @@ export const addMeasurement = async (
       ? 'This reading is outside the usual range. If you feel unwell, call 912 or go to the nearest health facility now.'
       : adviceFor(flag));
   const { emergencyNumber } = await getSettings();
-  return { ...present(created), advice: advice ? advice.replace(/\b912\b/g, emergencyNumber) : advice, emergencyCaseId };
+  return {
+    reading: { ...present(created), advice: advice ? advice.replace(/\b912\b/g, emergencyNumber) : advice, emergencyCaseId },
+    inserted: Boolean(inserted),
+  };
 };
+
+export const addMeasurement = async (...args: Parameters<typeof saveMeasurement>) => (await saveMeasurement(...args)).reading;
 
 const adviceFor = (flag: MeasurementFlag) =>
   flag === 'urgent'
@@ -248,6 +299,18 @@ const present = (row: typeof patientMeasurements.$inferSelect) => ({
   source: row.source,
   notes: row.notes,
   createdAt: row.createdAt,
+  // PB07: where an imported reading came from; null for readings typed in.
+  imported: row.importIntegration
+    ? {
+        integration: row.importIntegration,
+        device: row.importDevice,
+        app: row.importApp,
+        deviceReadingId: row.deviceReadingId,
+        receivedAt: row.receivedAt,
+        quality: row.quality,
+        confidence: row.qualityConfidence === null ? null : Number(row.qualityConfidence),
+      }
+    : null,
 });
 
 export const listMeasurements = async (patientUserId: string, filters: { type?: string; before?: Date; limit?: number }) => {
@@ -271,7 +334,7 @@ export const deleteMeasurement = async (patientUserId: string, measurementId: st
     .where(and(eq(patientMeasurements.measurementId, measurementId), eq(patientMeasurements.patientUserId, patientUserId)))
     .limit(1);
   if (!row) throw new NotFoundError('Measurement');
-  if (row.source !== 'patient') throw new ValidationError('A clinician recorded this reading. Ask them to correct it.');
+  if (row.source !== 'patient' && row.source !== 'import') throw new ValidationError('A clinician recorded this reading. Ask them to correct it.');
   await db.delete(patientMeasurements).where(eq(patientMeasurements.measurementId, measurementId));
   return { removed: true };
 };

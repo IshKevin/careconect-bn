@@ -15,7 +15,7 @@ import { AuthorizationError, ValidationError } from '../utils/errors';
 //   Security emails (password reset, email verification) are always sent.
 // - patientChangeCutoffHours: patients (and sponsors) cannot cancel or move an appointment that
 //   starts within this many hours (PC03 facility policy); the doctor can still change it.
-// - aiExtractEnabled / aiInterviewEnabled / aiSummaryEnabled (AI16 kill switch): false stops the
+// - aiExtractEnabled / aiInterviewEnabled / aiSummaryEnabled / aiExplainEnabled / aiDocumentsEnabled (AI16 kill switch): false stops the
 //   backend calling that AI capability (at once on this server, within 15 seconds on others).
 //   Intake carries on as a fixed form.
 // - emergencyNumber (EM08): the number every emergency button dials. Apps keep a copy for use offline.
@@ -34,6 +34,8 @@ export const settingsSchema = z.object({
   aiExtractEnabled: z.boolean(),
   aiInterviewEnabled: z.boolean(),
   aiSummaryEnabled: z.boolean(),
+  aiExplainEnabled: z.boolean(),
+  aiDocumentsEnabled: z.boolean(),
   emergencyNumber: z.string().trim().regex(/^\+?\d{2,15}$/, 'Use digits only, for example 912'),
   emergencyEscalationMinutes: z.number().int().min(1, 'Use at least 1 minute').max(60, 'Use at most 60 minutes'),
 });
@@ -50,6 +52,8 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   aiExtractEnabled: true,
   aiInterviewEnabled: true,
   aiSummaryEnabled: true,
+  aiExplainEnabled: true,
+  aiDocumentsEnabled: true,
   emergencyNumber: '912',
   emergencyEscalationMinutes: 5,
 };
@@ -91,10 +95,12 @@ export const SENSITIVE_SETTINGS: (keyof SystemSettings)[] = [
   'aiExtractEnabled',
   'aiInterviewEnabled',
   'aiSummaryEnabled',
+  'aiExplainEnabled',
+  'aiDocumentsEnabled',
   'emergencyNumber',
   'emergencyEscalationMinutes',
 ];
-const AI_SWITCHES: (keyof SystemSettings)[] = ['aiExtractEnabled', 'aiInterviewEnabled', 'aiSummaryEnabled'];
+const AI_SWITCHES: (keyof SystemSettings)[] = ['aiExtractEnabled', 'aiInterviewEnabled', 'aiSummaryEnabled', 'aiExplainEnabled', 'aiDocumentsEnabled'];
 const SUPER_ADMIN_ONLY = (key: keyof SystemSettings, to: unknown) => (AI_SWITCHES.includes(key) && to === true) || key === 'emergencyNumber';
 
 export interface SettingsActor {

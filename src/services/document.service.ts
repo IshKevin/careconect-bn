@@ -117,6 +117,17 @@ export const openPatientDocument = async (actor: Actor, documentId: string) => {
   return { patientUserId: doc.patientUserId, ...(await readFile(doc.fileId)) };
 };
 
+/**
+ * AI11: a document with what the actor may do with it: 'all' (the patient, or a sponsor with
+ * medical access) or 'shared' (a clinician, only when the patient shared it). Not found otherwise.
+ */
+export const documentAccess = async (actor: Actor, documentId: string) => {
+  const doc = await loadDocument(documentId);
+  const view = await documentView(actor, doc.patientUserId).catch(() => null);
+  if (!view || (view === 'shared' && !doc.sharedWithCareTeam)) throw new NotFoundError('Document');
+  return { doc, view };
+};
+
 export const updatePatientDocument = async (actor: Actor, documentId: string, changes: Partial<DocumentInput>) => {
   const doc = await loadDocument(documentId);
   if (!(await canManagePatientDocuments(actor, doc.patientUserId))) throw new NotFoundError('Document');

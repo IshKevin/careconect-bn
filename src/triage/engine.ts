@@ -25,10 +25,34 @@ export type RuleLevel = Exclude<TriageLevel, 'information'>;
 export const OPERATORS = ['=', '!=', '<', '<=', '>', '>=', 'in', 'includesAny'] as const;
 export type Operator = (typeof OPERATORS)[number];
 
+export const TREND_DIRECTIONS = ['rising', 'falling'] as const;
+export type TrendDirection = (typeof TREND_DIRECTIONS)[number];
+
+/**
+ * EM17: a sustained change across a patient's readings. Holds when, among the readings of the
+ * series that fall within `withinHours` before the latest one, the last `minReadings` readings move
+ * only in `direction` (equal steps allowed) and change by at least `minChange` from the first to the
+ * last. The window ends at the latest reading, not at "now", so the result never depends on a clock.
+ */
+export interface TrendTest {
+  series: string;
+  direction: TrendDirection;
+  minReadings: number;
+  withinHours: number;
+  minChange: number;
+}
+
 export type Condition =
   | { all: Condition[] }
   | { any: Condition[] }
-  | { fact: string; op: Operator; value: string | number | boolean | Array<string | number> };
+  | { fact: string; op: Operator; value: string | number | boolean | Array<string | number> }
+  | { trend: TrendTest };
+
+/** One reading of a series fact: when it was measured (ISO 8601 with Z or an offset) and its value. */
+export interface SeriesPoint {
+  at: string;
+  value: number;
+}
 
 export interface Rule {
   id: string;
@@ -47,7 +71,7 @@ export interface RuleSet {
   rules: Rule[];
 }
 
-export type Facts = Record<string, string | number | boolean | string[] | null | undefined>;
+export type Facts = Record<string, string | number | boolean | string[] | SeriesPoint[] | null | undefined>;
 
 export interface Profile {
   ageBand?: string;
@@ -76,10 +100,39 @@ const rank = (level: TriageLevel): number => TRIAGE_LEVELS.indexOf(level);
 /** The higher of two levels. Combining levels with this can only raise them, never lower them. */
 export const higher = (a: TriageLevel, b: TriageLevel): TriageLevel => (rank(b) > rank(a) ? b : a);
 
+// Times must carry Z or an offset, so every client reads them the same way; others are ignored.
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const HOUR_MS = 3_600_000;
+
+/** True when the series fact shows the sustained change the test describes (see TrendTest). */
+export const trendHolds = (test: TrendTest, facts: Facts): boolean => {
+  const raw = facts[test.series];
+  if (!Array.isArray(raw) || !Number.isInteger(test.minReadings) || test.minReadings < 2) return false;
+  const points: Array<{ t: number; v: number }> = [];
+  for (const p of raw as unknown[]) {
+    if (typeof p !== 'object' || p === null) continue;
+    const { at, value } = p as { at?: unknown; value?: unknown };
+    if (typeof at !== 'string' || !ISO_INSTANT.test(at) || typeof value !== 'number' || !Number.isFinite(value)) continue;
+    const t = Date.parse(at);
+    if (Number.isFinite(t)) points.push({ t, v: value });
+  }
+  points.sort((a, b) => a.t - b.t); // stable: readings at the same time keep their order
+  if (points.length < test.minReadings) return false;
+  const end = points[points.length - 1].t;
+  const run = points.filter((p) => p.t >= end - test.withinHours * HOUR_MS).slice(-test.minReadings);
+  if (run.length < test.minReadings) return false;
+  for (let i = 1; i < run.length; i++) {
+    if (test.direction === 'rising' ? run[i].v < run[i - 1].v : run[i].v > run[i - 1].v) return false;
+  }
+  const change = test.direction === 'rising' ? run[run.length - 1].v - run[0].v : run[0].v - run[run.length - 1].v;
+  return change >= test.minChange;
+};
+
 /** True when the condition holds for the facts. A missing (undefined or null) fact never matches. */
 export const holds = (cond: Condition, facts: Facts): boolean => {
   if ('all' in cond) return cond.all.every((c) => holds(c, facts));
   if ('any' in cond) return cond.any.some((c) => holds(c, facts));
+  if ('trend' in cond) return trendHolds(cond.trend, facts);
   const actual = facts[cond.fact];
   if (actual === undefined || actual === null) return false; // a missing fact never matches
   const value = cond.value;

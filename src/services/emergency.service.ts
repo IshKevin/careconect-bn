@@ -488,7 +488,7 @@ export interface LocationInput {
   capturedAt?: string;
 }
 
-const toLocation = (input: LocationInput | undefined | null): CaseLocation | null => {
+export const toLocation = (input: LocationInput | undefined | null): CaseLocation | null => {
   if (!input) return null;
   const captured = input.capturedAt ? new Date(input.capturedAt) : new Date();
   return {

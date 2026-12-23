@@ -4,7 +4,7 @@ import path from 'path';
 import { z } from 'zod';
 import { config } from '../config/env';
 import { logger } from '../config/logger';
-import { OPERATORS, evaluateRuleSet as evaluateWithEngine, type Condition, type Evaluation as EngineEvaluation, type Facts, type Profile, type RuleSet } from '../triage/engine';
+import { OPERATORS, TREND_DIRECTIONS, evaluateRuleSet as evaluateWithEngine, type Condition, type Evaluation as EngineEvaluation, type Facts, type Profile, type RuleSet } from '../triage/engine';
 
 // EM01: deterministic, versioned clinical rules read from isanomed-clinical/rules/<kind>/<id>/<version>.json.
 // The evaluation itself is the shared triage engine in ../triage/engine.ts, a copy of
@@ -27,6 +27,20 @@ const condition: z.ZodType<Condition> = z.lazy((): z.ZodTypeAny =>
         fact: z.string().min(1),
         op: z.enum(OPERATORS),
         value: z.union([z.string(), z.number(), z.boolean(), z.array(z.union([z.string(), z.number()]))]),
+      })
+      .strict(),
+    // EM17: a sustained change across a series of readings.
+    z
+      .object({
+        trend: z
+          .object({
+            series: z.string().min(1),
+            direction: z.enum(TREND_DIRECTIONS),
+            minReadings: z.number().int().min(2),
+            withinHours: z.number().positive(),
+            minChange: z.number().min(0),
+          })
+          .strict(),
       })
       .strict(),
   ]),

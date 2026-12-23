@@ -12,6 +12,7 @@ import {
   decideOrder,
   decideSubstitution,
   dispenseOrder,
+  orderSafetyCheck,
   DispenseLineInput,
   FULFILMENT_ACTIONS,
   FulfilmentAction,
@@ -195,7 +196,13 @@ pharmacyRouter.post('/:facilityId/orders/:orderId/dispense', requireAuth, auditA
       quantity: z.number().int().min(1).max(100_000),
       batchNumber: optional(50),
     }).strict()).min(1).max(50),
-  }).strict(), req.body) as { lines: DispenseLineInput[] }).lines)));
+    safetyOverrideReason: optional(1000),
+  }).strict(), req.body) as { lines: DispenseLineInput[]; safetyOverrideReason?: string }).lines, (req.body as { safetyOverrideReason?: string })?.safetyOverrideReason?.trim() || undefined)));
+pharmacyRouter.get('/:facilityId/orders/:orderId/safety-check', requireAuth, auditRead, handle(async (req, res) => {
+  const { patientUserId, check } = await orderSafetyCheck(actor(req), id(req, 'facilityId'), id(req, 'orderId'));
+  res.locals.auditSubjectUserId = patientUserId;
+  return check;
+}));
 pharmacyRouter.post('/:facilityId/orders/:orderId/:action', requireAuth, auditActivity, handle((req) => {
   const action = parse(z.enum(FULFILMENT_ACTIONS as [FulfilmentAction, ...FulfilmentAction[]]), req.params.action);
   return fulfilOrder(actor(req), id(req, 'facilityId'), id(req, 'orderId'), action, parse(z.object({ code: optional(10), reason: optional(500) }).strict(), req.body) as { code?: string; reason?: string });

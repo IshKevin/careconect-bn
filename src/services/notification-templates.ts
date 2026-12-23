@@ -159,6 +159,20 @@ const list: NotificationTemplate[] = [
     text: { en: { inApp: { title: '{title}', body: '{body}' }, push: GENERIC_PUSH } },
   },
   {
+    // PA10: a clinician answered the patient's correction request. Details only in the app.
+    name: 'record-correction-decided',
+    category: 'care',
+    urgency: 'normal',
+    channels: ['push'],
+    publicFields: [],
+    text: {
+      en: {
+        inApp: { title: 'Your correction request was answered', body: 'A clinician has {outcome} your request to correct your record. Open it to see their note.' },
+        push: GENERIC_PUSH,
+      },
+    },
+  },
+  {
     name: 'work-update',
     category: 'operations',
     urgency: 'normal',

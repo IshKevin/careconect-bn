@@ -583,10 +583,15 @@ export class PatientService {
         verifiedAt: null,
         updatedAt: new Date(),
       })
-      .where(and(eq(patientAllergies.allergyId, allergyId), eq(patientAllergies.patientId, patientId)))
+      // PA10: an entry a clinician has checked is not changed silently; the patient asks for a correction.
+      .where(and(eq(patientAllergies.allergyId, allergyId), eq(patientAllergies.patientId, patientId), sql`${patientAllergies.verificationStatus} <> 'verified'`))
       .returning();
 
-    if (!updated[0]) throw new NotFoundError('Allergy');
+    if (!updated[0]) {
+      const [exists] = await db.select({ id: patientAllergies.allergyId }).from(patientAllergies).where(and(eq(patientAllergies.allergyId, allergyId), eq(patientAllergies.patientId, patientId))).limit(1);
+      if (exists) throw new ValidationError('A clinician has checked this allergy. To change it, ask for a correction from your record.');
+      throw new NotFoundError('Allergy');
+    }
     return updated[0];
   }
 
@@ -615,10 +620,15 @@ export class PatientService {
         verifiedAt: null,
         updatedAt: new Date(),
       })
-      .where(and(eq(patientMedications.medicationId, medicationId), eq(patientMedications.patientId, patientId)))
+      // PA10: an entry a clinician has checked is not changed silently; the patient asks for a correction.
+      .where(and(eq(patientMedications.medicationId, medicationId), eq(patientMedications.patientId, patientId), sql`${patientMedications.verificationStatus} <> 'verified'`))
       .returning();
 
-    if (!updated[0]) throw new NotFoundError('Medication');
+    if (!updated[0]) {
+      const [exists] = await db.select({ id: patientMedications.medicationId }).from(patientMedications).where(and(eq(patientMedications.medicationId, medicationId), eq(patientMedications.patientId, patientId))).limit(1);
+      if (exists) throw new ValidationError('A clinician has checked this medication. To change it, ask for a correction from your record.');
+      throw new NotFoundError('Medication');
+    }
     return updated[0];
   }
 

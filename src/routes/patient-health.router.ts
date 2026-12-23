@@ -161,7 +161,7 @@ router.get('/care-plans', ...patientOnly, handle((req) => listCarePlans(me(req))
 router.get('/care-plans/:planId/versions', ...patientOnly, handle((req) => listCarePlanVersions(me(req), id(req, 'planId'))));
 
 // ---------- PB02: timeline ----------
-router.get('/timeline', ...patientOnly, handle((req) => getTimeline(me(req), page(req))));
+router.get('/timeline', ...patientOnly, handle((req) => getTimeline(me(req), { ...page(req), audience: 'patient' })));
 
 // ---------- Doctor side ----------
 const patientParam = (req: Request) => id(req, 'userId');

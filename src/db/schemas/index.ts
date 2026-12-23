@@ -276,3 +276,6 @@ export * from './pharmacy-lab';
 export * from './platform-admin';
 export * from './security';
 export * from './files';
+export * from './patient-support';
+export * from './medicines';
+export * from './health-signals';

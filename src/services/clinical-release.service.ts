@@ -76,6 +76,13 @@ const slots = (): ContentSlot[] => {
     simple('medicineCatalog', 'Medicines list', c.medicineCatalog, 'clinical-content'),
     rule('redFlagRules', 'Emergency warning-sign rules', c.redFlagRules),
     rule('vitalSignRules', 'Reading (vital sign) rules', c.vitalSignRules),
+    rule('crisisRules', 'Crisis pathway rules', c.crisisRules),
+    simple('wellbeingCheckin', 'Wellbeing check-in', c.wellbeingCheckin, path.join('wellbeing', 'check-ins')),
+    simple('crisisSupport', 'Crisis screen wording', `crisis-support@${c.crisisSupportVersion}`, 'wellbeing'),
+    rule('medicationSafetyRules', 'Medication safety rules (allergies and interactions)', c.medicationSafetyRules),
+    rule('trendRules', 'Reading trend rules (care team review)', c.trendRules),
+    simple('sensorAlertConfig', 'Sensor alert detector settings (exploration)', c.sensorAlertConfig, 'clinical-content'),
+    simple('documentExtractionList', 'What AI may extract from documents', c.documentExtractionList, 'clinical-content'),
   ];
 };
 

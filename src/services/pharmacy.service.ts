@@ -28,6 +28,7 @@ import { assertFacilityRole, FacilityActor, getEffectiveMembership, getFacilityO
 import { assertLicensedOperational, kigaliToday } from './facility-registry.service';
 import { notifyFacilityRoles, notifyUsers } from './facility-notification.service';
 import { checkIntegrity, medicineCatalog } from './clinical-orders.service';
+import { checkForPatient, recordCheck, requireOverrideIfSerious } from './medication-safety.service';
 import { assertVerified, hasVerifiedLicence, nameOf, professionalStatus } from './professional.service';
 import { assertFeature } from './feature-flag.service';
 
@@ -516,6 +517,16 @@ export const pharmacyOrderDetail = async (actor: FacilityActor, facilityId: stri
   };
 };
 
+/** EM16: the medication safety checks on the prescribed medicines, before dispensing (pharmacy members). */
+export const orderSafetyCheck = async (actor: FacilityActor, facilityId: string, orderId: string) => {
+  await pharmacyMember(actor, facilityId);
+  const order = await orderOf(facilityId, orderId);
+  const p = await prescriptionOf(order.prescriptionId);
+  const approved = await db.select().from(substitutionRequests).where(and(eq(substitutionRequests.orderId, orderId), eq(substitutionRequests.status, 'approved')));
+  const codes = p.items.map((i, index) => approved.find((s) => s.itemIndex === index)?.proposedCode ?? i.medicineCode);
+  return { patientUserId: order.patientUserId, check: await checkForPatient(order.patientUserId, codes, { excludePrescriptionId: p.prescriptionId }) };
+};
+
 /** PH04: the pharmacist runs the checks; the result is kept with the order. */
 export const verifyOrder = async (actor: FacilityActor, facilityId: string, orderId: string) => {
   await assertPharmacist(actor, facilityId);
@@ -715,7 +726,7 @@ const newCollectionCode = () => String(randomInt(0, 1_000_000)).padStart(6, '0')
  * Records what was handed over for every prescribed item, takes it out of stock and marks the
  * prescription used, in one transaction. A second dispensing of the same prescription fails.
  */
-export const dispenseOrder = async (actor: FacilityActor, facilityId: string, orderId: string, lines: DispenseLineInput[]) => {
+export const dispenseOrder = async (actor: FacilityActor, facilityId: string, orderId: string, lines: DispenseLineInput[], safetyOverrideReason?: string) => {
   await assertPharmacist(actor, facilityId);
   const order = await orderOf(facilityId, orderId);
   if (order.status !== 'accepted') throw new ConflictError(order.status === 'sent' ? 'Accept the order before dispensing' : `This order is ${order.status.replace(/_/g, ' ')}`);
@@ -759,6 +770,11 @@ export const dispenseOrder = async (actor: FacilityActor, facilityId: string, or
       if (total > onHand) throw new ConflictError(`Only ${onHand} of ${product.brandName} in stock`);
       return { l, product, prescribed, substitutionId };
     });
+
+    // EM16: allergy and interaction checks on what is handed over. A serious finding needs a reason.
+    const safety = await checkForPatient(order.patientUserId, planned.map((x) => x.product.medicineCode), { excludePrescriptionId: p.prescriptionId });
+    requireOverrideIfSerious(safety, safetyOverrideReason);
+    await recordCheck(tx, { patientUserId: order.patientUserId, context: 'dispense', prescriptionId: p.prescriptionId, orderId, actorUserId: actor.userId, check: safety, overrideReason: safetyOverrideReason });
 
     for (const { l, product, prescribed, substitutionId } of planned) {
       const [line] = await tx

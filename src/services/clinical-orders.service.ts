@@ -30,6 +30,9 @@ import { canReadMedicalRecord } from './access.service';
 import { openCaseForReferral, syncAwaitingInfo, type Actor } from './clinical-case.service';
 import { addToCareTeam, assertVerified, nameOf, professionalStatus } from './professional.service';
 import { releaseCheck } from './clinical-release.service';
+import { checkForPatient, recordCheck, requireOverrideIfSerious } from './medication-safety.service';
+import { afterRefillApproved, approveRefillForSignedDraft } from './medicines.service';
+import type { RefillRequest } from '../db/schemas';
 
 // CL10-CL15: assessments, prescriptions, referrals and follow-up tasks.
 
@@ -194,6 +197,10 @@ export interface PrescriptionItemInput {
   instructions?: string;
 }
 
+/** A stored item as the prescriber's input again (PD05: a refill draft starts from the original). */
+export const itemsAsInput = (items: PrescriptionItem[]): PrescriptionItemInput[] =>
+  items.map((i) => ({ medicineCode: i.medicineCode, dose: i.dose, frequency: i.frequency, durationDays: i.durationDays, quantity: i.quantity, ...(i.instructions ? { instructions: i.instructions } : {}) }));
+
 const buildItems = (input: PrescriptionItemInput[]): { items: PrescriptionItem[]; catalogVersion: string } => {
   const catalog = medicineCatalog();
   if (!input.length) throw new ValidationError('Add at least one medicine');
@@ -280,15 +287,19 @@ const verificationCode = () => Array.from(randomBytes(10), (b) => CODE_ALPHABET[
  * CL13: the prescriber signs with their password. The signed content gets a hash, a server
  * signature and a one-off verification code; afterwards nothing in it can change.
  */
-export const signPrescription = async (actor: Actor, prescriptionId: string, input: { password: string }) => {
+export const signPrescription = async (actor: Actor, prescriptionId: string, input: { password: string; safetyOverrideReason?: string }) => {
   await assertVerified(actor, ['doctor']);
   const p = await ownDraft(actor, prescriptionId);
   const [u] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.userId, actor.userId)).limit(1);
   if (!u || !(await bcrypt.compare(input.password, u.hash))) throw new AuthenticationError('Password is not correct');
   medicineCatalog(); // the list must still be usable at signing time
+  // EM16: allergy and interaction checks. A serious finding needs the prescriber's reason.
+  const safety = await checkForPatient(p.patientUserId, p.items.map((i) => i.medicineCode), { excludePrescriptionId: p.prescriptionId });
+  requireOverrideIfSerious(safety, input.safetyOverrideReason);
   const signedAt = new Date();
   const validUntil = new Date(signedAt.getTime() + config.clinicalContent.prescriptionValidDays * 86_400_000);
   const { contentHash, signature } = sealPrescription(p, signedAt, validUntil);
+  let refill: RefillRequest | null = null;
   const row = await db.transaction(async (tx) => {
     const [signed] = await tx
       .update(prescriptions)
@@ -300,10 +311,14 @@ export const signPrescription = async (actor: Actor, prescriptionId: string, inp
         { type: 'prescription.signed', subjectId: signed.prescriptionId, data: { patientId: signed.patientUserId, prescriberUserId: actor.userId, itemCount: signed.items.length } },
         tx,
       );
+      await recordCheck(tx, { patientUserId: signed.patientUserId, context: 'prescribe', prescriptionId: signed.prescriptionId, actorUserId: actor.userId, check: safety, overrideReason: input.safetyOverrideReason });
+      // PD05: signing a prescription started from a refill request is what approves the refill.
+      refill = await approveRefillForSignedDraft(tx, signed.prescriptionId, actor.userId);
     }
     return signed;
   });
   if (!row) throw new ConflictError('This prescription was signed or cancelled meanwhile');
+  if (refill) void afterRefillApproved(refill);
   return presentPrescription(row);
 };
 

@@ -24,6 +24,7 @@ import patientHealthRouter, { emergencyContactPublicRouter } from './patient-hea
 import intakeRouter, { aiAdminRouter } from './intake.router';
 import emergencyRouter, { patientEmergencyRouter } from './emergency.router';
 import clinicalRouter, { patientClinicalRouter } from './clinical.router';
+import { clinicalMedicinesRouter, patientMedicinesRouter } from './medicines.router';
 import { clinicalPharmacyLabRouter, laboratoryRouter, pharmacyRouter } from './pharmacy-lab.router';
 import { aiConfigRouter, incidentRouter, platformAdminRouter, supportRouter } from './platform-admin.router';
 import analyticsExportRouter from './analytics-export.router';
@@ -33,17 +34,29 @@ import { fhirRouter } from './fhir.router';
 import { notificationsRouter } from './notifications.router';
 import { authRateLimit } from '../middleware/rateLimit';
 import { filesRouter } from './files.router';
+import { clinicalSupportRouter, contentAdminRouter, patientSupportRouter } from './patient-support.router';
+import { clinicalSignalsRouter, documentSignalsRouter, patientSignalsRouter } from './health-signals.router';
 
 const router = Router();
 
 router.use(`/api/${config.apiVersion}/auth`, authRouter);
 router.use(`/api/${config.apiVersion}/users`, userRouter);
+// PA10, PB06, PD08, AI08, PD09, EM04, EM11 (mounted first: fixed paths, no catch-all parameters).
+router.use(`/api/${config.apiVersion}/patient`, patientSupportRouter);
+router.use(`/api/${config.apiVersion}/clinical`, clinicalSupportRouter);
+router.use(`/api/${config.apiVersion}/admin`, contentAdminRouter);
+// PB07, EM17, EM18, AI11 (fixed paths, no catch-all parameters).
+router.use(`/api/${config.apiVersion}/patient`, patientSignalsRouter);
+router.use(`/api/${config.apiVersion}/clinical`, clinicalSignalsRouter);
+router.use(`/api/${config.apiVersion}`, documentSignalsRouter);
 router.use(`/api/${config.apiVersion}/patient`, patientRouter);
 router.use(`/api/${config.apiVersion}/patient`, patientHealthRouter);
 router.use(`/api/${config.apiVersion}/patient`, intakeRouter);
 router.use(`/api/${config.apiVersion}/patient`, patientEmergencyRouter);
 router.use(`/api/${config.apiVersion}/emergency`, emergencyRouter);
 router.use(`/api/${config.apiVersion}/patient`, patientClinicalRouter);
+router.use(`/api/${config.apiVersion}/patient`, patientMedicinesRouter);
+router.use(`/api/${config.apiVersion}/clinical`, clinicalMedicinesRouter);
 router.use(`/api/${config.apiVersion}/clinical`, clinicalPharmacyLabRouter);
 router.use(`/api/${config.apiVersion}/clinical`, clinicalRouter);
 router.use(`/api/${config.apiVersion}/pharmacy`, pharmacyRouter);

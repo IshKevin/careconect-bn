@@ -184,7 +184,7 @@ platformAdminRouter.post('/incidents/:incidentId/move', ...admin, auditActivity,
 // ------------------------------------------------------------------ AI configuration (AD07)
 export const aiConfigRouter = Router();
 
-const CAPABILITY_SWITCH = { extract: 'aiExtractEnabled', interview: 'aiInterviewEnabled', summary: 'aiSummaryEnabled' } as const;
+const CAPABILITY_SWITCH = { extract: 'aiExtractEnabled', interview: 'aiInterviewEnabled', summary: 'aiSummaryEnabled', explain: 'aiExplainEnabled', documents: 'aiDocumentsEnabled' } as const;
 
 const aiConfiguration = async () => {
   const [settings, service, usage] = await Promise.all([getSettings(), aiServiceStatus(), aiUsageSummary(7)]);
@@ -213,7 +213,7 @@ const aiConfiguration = async () => {
 
 aiConfigRouter.get('/configuration', ...admin, auditActivity, wrap(() => aiConfiguration()));
 aiConfigRouter.put('/capabilities/:capability', ...admin, auditActivity, wrap(async (req, res) => {
-  const capability = parse(z.enum(['extract', 'interview', 'summary']), req.params.capability);
+  const capability = parse(z.enum(['extract', 'interview', 'summary', 'explain', 'documents']), req.params.capability);
   const body = parse(z.object({ enabled: z.boolean(), ...confirm }).strict(), req.body);
   const key = CAPABILITY_SWITCH[capability];
   const before = (await getSettings())[key];
