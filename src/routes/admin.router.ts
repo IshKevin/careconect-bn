@@ -20,6 +20,7 @@ import { getReconciliationRun, listReconciliationRuns, runReconciliation } from 
 import { ValidationError } from '../utils/errors';
 import { districtSchema } from '../utils/rwanda-locations';
 import { auditActivity, auditRead } from '../middleware/auditMiddleware';
+import { resolveLocationReview, type LocationReviewDecision } from '../services/location-review.service';
 
 const facilityFields = {
   organizationId: z.string().uuid(),
@@ -169,6 +170,16 @@ router.get('/location-reviews', ...adminOnly, handle(async () => db.execute(sql`
   LEFT JOIN facilities f ON r.table_name = 'facilities' AND f.facility_id = r.row_id
   LEFT JOIN organizations o ON r.table_name = 'organizations' AND o.organization_id = r.row_id
   WHERE r.resolved_at IS NULL ORDER BY r.created_at LIMIT 500`)));
+// Resolve one: give the record a district from the list, remove the old value, or keep it as it is.
+const resolveLocationReviewSchema = z.object({
+  action: z.enum(['set_district', 'remove', 'keep']),
+  district: districtSchema.optional(),
+}).strict().refine((b) => b.action !== 'set_district' || !!b.district, { message: 'Choose a district', path: ['district'] });
+router.post('/location-reviews/:reviewId/resolve', ...adminOnly, handle(async (req, res) => {
+  const result = await resolveLocationReview(uuidParam(req.params.reviewId, 'review id'), parseBody(resolveLocationReviewSchema, req.body) as LocationReviewDecision);
+  if (result.changed) res.locals.auditChanges = { [result.columnName]: { from: result.oldValue, to: result.newValue } };
+  return result;
+}));
 
 // Payment attempts with their provider (Pesapal, MTN MoMo, Airtel Money, demo).
 router.get('/payments', ...adminOnly, handle((req) => {
