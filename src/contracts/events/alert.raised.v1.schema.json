@@ -54,7 +54,9 @@
             "sos",
             "intake",
             "checkin",
-            "measurement"
+            "measurement",
+            "crisis",
+            "sensor"
           ]
         }
       }

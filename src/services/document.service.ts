@@ -108,13 +108,27 @@ const loadDocument = async (documentId: string) => {
   return doc;
 };
 
+/**
+ * Reads a file the actor is allowed to see. If the read is refused after that (still being checked,
+ * infected, damaged), the error carries the patient so the refused attempt is audited against them
+ * and shows in their access history.
+ */
+const readFor = async (patientUserId: string, fileId: string | null | undefined) => {
+  try {
+    return { patientUserId, ...(await readFile(fileId)) };
+  } catch (err) {
+    if (err && typeof err === 'object') (err as { auditSubjectUserId?: string }).auditSubjectUserId = patientUserId;
+    throw err;
+  }
+};
+
 /** Returns the file to send; the caller audits the read with the patient as subject. */
 export const openPatientDocument = async (actor: Actor, documentId: string) => {
   const doc = await loadDocument(documentId);
   const view = await documentView(actor, doc.patientUserId).catch(() => null);
   // Someone who may not see it is told it does not exist, so ids cannot be probed.
   if (!view || (view === 'shared' && !doc.sharedWithCareTeam)) throw new NotFoundError('Document');
-  return { patientUserId: doc.patientUserId, ...(await readFile(doc.fileId)) };
+  return readFor(doc.patientUserId, doc.fileId);
 };
 
 /**
@@ -245,5 +259,5 @@ export const openResultFile = async (actor: Actor, resultId: string) => {
       throw new NotFoundError('Result file');
     });
   }
-  return { patientUserId: order.patientUserId, ...(await readFile(result.attachmentFileId)) };
+  return readFor(order.patientUserId, result.attachmentFileId);
 };

@@ -52,7 +52,11 @@ const download = (fn: (req: Request) => Promise<{ file: Parameters<typeof sendFi
     fn(req).then(({ file, data, subject }) => {
       if (subject) res.locals.auditSubjectUserId = subject;
       sendFile(res, file, data, req.query.inline === '1' ? 'inline' : 'attachment');
-    }, next);
+    }, (err: unknown) => {
+      const subject = (err as { auditSubjectUserId?: string } | null)?.auditSubjectUserId;
+      if (subject) res.locals.auditSubjectUserId = subject;
+      next(err);
+    });
 
 // Multipart fields arrive as text: "true"/"false" and empty strings are converted here.
 const formBool = z.enum(['true', 'false']).transform((v) => v === 'true');

@@ -114,7 +114,8 @@ patientSignalsRouter.get('/doctor/:userId/trend-findings', ...careTeam, handle((
 clinicalSignalsRouter.get(
   '/trend-findings',
   ...clinicians,
-  handle((req) => listFindingsForClinician(actor(req), parse(z.enum(['open', 'closed']).optional(), req.query.status) ?? 'open')),
+  // parse() turns a missing value into {}, so read status from the query object (absent means open).
+  handle((req) => listFindingsForClinician(actor(req), (parse(z.object({ status: z.enum(['open', 'closed']).optional() }), req.query) as { status?: 'open' | 'closed' }).status ?? 'open')),
 );
 clinicalSignalsRouter.post(
   '/trend-findings/:findingId/review',

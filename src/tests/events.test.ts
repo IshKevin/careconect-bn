@@ -3,6 +3,7 @@ jest.mock('../config/database', () => ({ db: {} }));
 import { existsSync, readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 import { assertEventContractsLoad, buildEvent, EventContractError, PRODUCER, type EventType } from '../services/events.service';
+import { SIGNAL_SOURCES } from '../db/schemas/emergency';
 
 // Section 16.2: every event the backend records is checked against isanomed-contracts.
 
@@ -39,6 +40,11 @@ describe('event contracts', () => {
     expect(() =>
       buildEvent({ type: 'payment.succeeded', subjectId: id, data: { invoiceId: id, payerUserId: id, amount: { amount: 150.5, currency: 'RWF' }, provider: 'demo' } }),
     ).toThrow(EventContractError);
+  });
+
+  it.each(SIGNAL_SOURCES)('alert.raised accepts every emergency signal source the backend records (%s)', (source) => {
+    // A crisis (EM04) or sensor (EM18) case must not fail on its own event.
+    expect(() => buildEvent({ type: 'alert.raised', subjectId: id, data: { patientId: id, level: 'emergency', source } })).not.toThrow();
   });
 
   it('refuses event types this producer does not own', () => {
