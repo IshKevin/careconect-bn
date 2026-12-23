@@ -279,3 +279,4 @@ export * from './files';
 export * from './patient-support';
 export * from './medicines';
 export * from './health-signals';
+export * from './phone-access';

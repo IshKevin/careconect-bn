@@ -3,7 +3,8 @@
 
 export const DEMO_EMAIL_DOMAIN = 'demo.isanomed.org';
 
-export const isDemoEmail = (email: string): boolean => email.trim().toLowerCase().endsWith(`@${DEMO_EMAIL_DOMAIN}`);
+// Accounts made with a phone number only have no email (null), and are never demo accounts.
+export const isDemoEmail = (email: string | null | undefined): boolean => Boolean(email && email.trim().toLowerCase().endsWith(`@${DEMO_EMAIL_DOMAIN}`));
 
 export const DEMO_PASSWORD = 'IsanoDemo#2026';
 

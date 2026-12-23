@@ -1,6 +1,7 @@
 
 import { Request, Response, NextFunction } from 'express';
 import { Actor, UserService } from '../services/user.service';
+import { locationInputSchema } from '../utils/rwanda-locations';
 import { computeRoles } from '../services/access.service';
 import {
   UserFilters,
@@ -240,6 +241,15 @@ export class UserController {
 
       if (updateData.address !== undefined && updateData.address !== null && updateData.address.length > 1000) {
         throw new ValidationError('Address is too long');
+      }
+
+      // 0030: the district must be one of Rwanda's 30; sector, cell and village are short text.
+      if (updateData.location !== undefined) {
+        const location = locationInputSchema.safeParse(updateData.location);
+        if (!location.success) {
+          throw new ValidationError(location.error.errors[0]?.message ?? 'Invalid location', location.error.errors.map((e) => ({ field: ['location', ...e.path].join('.'), message: e.message })));
+        }
+        updateData.location = location.data;
       }
 
       const user = await this.userService.updateMe(userId, updateData);

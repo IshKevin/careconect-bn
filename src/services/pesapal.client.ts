@@ -18,7 +18,8 @@ export interface PesapalOrderRequest {
   callbackUrl: string;
   notificationId: string;
   billingAddress: {
-    email_address: string;
+    /** Pesapal needs an email address or a phone number; phone-only patients send no email. */
+    email_address?: string;
     phone_number?: string;
     first_name: string;
     last_name: string;

@@ -34,6 +34,8 @@ import { fhirRouter } from './fhir.router';
 import { notificationsRouter } from './notifications.router';
 import { authRateLimit } from '../middleware/rateLimit';
 import { filesRouter } from './files.router';
+import { createUssdRouter } from './ussd.router';
+import { ussdDeps } from '../services/ussd/data';
 import { clinicalSupportRouter, contentAdminRouter, patientSupportRouter } from './patient-support.router';
 import { clinicalSignalsRouter, documentSignalsRouter, patientSignalsRouter } from './health-signals.router';
 
@@ -72,6 +74,8 @@ router.use(`/api/${config.apiVersion}`, careCoordinationRouter);
 router.use(`/api/${config.apiVersion}/fhir`, fhirRouter);
 router.use(`/api/${config.apiVersion}`, notificationsRouter);
 router.use(`/api/${config.apiVersion}`, filesRouter);
+// Rwanda access: USSD for basic phones (provider callback and the patient's PIN).
+router.use(`/api/${config.apiVersion}/ussd`, createUssdRouter(ussdDeps));
 router.use(`/api/${config.apiVersion}/emergency-contacts`, authRateLimit, emergencyContactPublicRouter);
 router.use(`/api/${config.apiVersion}/public`, publicRouter);
 router.use(`/api/${config.apiVersion}/doctors`, doctorRouter);

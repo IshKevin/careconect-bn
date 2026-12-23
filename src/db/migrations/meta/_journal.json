@@ -204,6 +204,20 @@
       "when": 1799300000000,
       "tag": "0028_devices_trends_documents",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1799400000000,
+      "tag": "0029_phone_sign_in_ussd",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1799500000000,
+      "tag": "0030_rwanda_payments_mutuelle_locations",
+      "breakpoints": true
     }
   ]
 }

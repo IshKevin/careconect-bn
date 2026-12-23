@@ -32,7 +32,7 @@ import {
 import { webLink } from './site-url';
 
 // Updated interface to include doctorId and patientId
-interface LoginResponse extends UserWithProfile {
+export interface LoginResponse extends UserWithProfile {
   doctorId?: string;
   patientId?: string;
 }
@@ -43,6 +43,9 @@ export const MAX_FAILED_LOGINS = 5;
 export const LOCKOUT_MINUTES = 15;
 
 const RESET_TOKEN_PURPOSE = 'password_reset';
+
+/** Account types that may sign in with a phone number (SMS code, or phone and password). */
+export const PHONE_SIGN_IN_TYPES: readonly string[] = ['patient', 'sponsor'];
 
 /** Email addresses are compared without regard to case or surrounding spaces. */
 export const normalizeEmail = (email: string): string => email.trim().toLowerCase();
@@ -66,13 +69,20 @@ export class AuthService {
     data: UserLogin,
     context: SessionContext = {},
   ): Promise<{ accessToken: string; refreshToken: string; user: LoginResponse }> {
-    const { email, password } = data;
+    const { email, phoneNumber, password } = data;
+    const byPhone = !email && Boolean(phoneNumber);
+    const wrong = byPhone ? 'Invalid phone number or password' : 'Invalid email or password';
 
-    const [user] = await db.select().from(users).where(emailMatches(email)).limit(1);
+    const [found] = byPhone
+      ? await db.select().from(users).where(eq(users.phoneNumber, phoneNumber!)).limit(1)
+      : await db.select().from(users).where(emailMatches(email!)).limit(1);
+    // A phone number signs in only patients and sponsors whose number is confirmed. Staff keep
+    // email and password. Anything else answers like an unknown account.
+    const user = found && (!byPhone || (PHONE_SIGN_IN_TYPES.includes(found.userType) && found.phoneVerified)) ? found : undefined;
 
     if (!user) {
       await bcrypt.compare(password, await getDummyHash());
-      throw new AuthenticationError('Invalid email or password');
+      throw new AuthenticationError(wrong);
     }
 
     if (user.accountLockedUntil && user.accountLockedUntil.getTime() > Date.now()) {
@@ -82,7 +92,7 @@ export class AuthService {
     const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
     if (!isPasswordValid) {
       await this.recordFailedLogin(user.userId, user.email);
-      throw new AuthenticationError('Invalid email or password');
+      throw new AuthenticationError(wrong);
     }
 
     // Check account status
@@ -90,6 +100,17 @@ export class AuthService {
       throw new AuthorizationError('Account is not active');
     }
 
+    return this.issueSignIn(user, context);
+  }
+
+  /**
+   * Opens a session for someone who has just proven who they are (password, or an SMS code), and
+   * builds the sign-in answer. The caller has already checked that the account is active.
+   */
+  async issueSignIn(
+    user: typeof users.$inferSelect,
+    context: SessionContext = {},
+  ): Promise<{ accessToken: string; refreshToken: string; user: LoginResponse }> {
     await db
       .update(users)
       .set({ lastLogin: new Date(), loginAttempts: '0', accountLockedUntil: null })
@@ -147,7 +168,7 @@ export class AuthService {
     };
   }
 
-  private async recordFailedLogin(userId: string, email: string): Promise<void> {
+  private async recordFailedLogin(userId: string, email: string | null): Promise<void> {
     // Demo accounts are shared; one visitor must not be able to lock everyone else out.
     if (isDemoEmail(email)) return;
 

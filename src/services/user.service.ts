@@ -22,6 +22,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { revokeAllUserSessions } from './session.service';
 import { emailMatches, normalizeEmail } from './auth.service';
 import { deleteObjects, fileObjectKeysOfSubject } from './file.service';
+import { presentLocation } from '../utils/rwanda-locations';
 
 /** The signed-in admin performing a user-management action. */
 export interface Actor {
@@ -99,6 +100,7 @@ export class UserService {
             dateOfBirth: profile[0].dateOfBirth,
             gender: profile[0].gender,
             address: profile[0].address,
+            location: presentLocation(profile[0]),
           }
         : undefined,
     };
@@ -161,6 +163,11 @@ export class UserService {
       ...(dateOfBirth !== undefined && { dateOfBirth }),
       ...(gender !== undefined && { gender }),
       ...(address !== undefined && { address }),
+      // 0030: each location field left out is kept; null clears it. The district is already the official name.
+      ...(data.location?.district !== undefined && { district: data.location.district }),
+      ...(data.location?.sector !== undefined && { sector: data.location.sector }),
+      ...(data.location?.cell !== undefined && { cell: data.location.cell }),
+      ...(data.location?.village !== undefined && { village: data.location.village }),
     };
 
     if (Object.keys(profileUpdates).length > 0) {
@@ -188,6 +195,10 @@ export class UserService {
           dateOfBirth: dateOfBirth ?? null,
           gender: gender ?? null,
           address: address ?? null,
+          district: data.location?.district ?? null,
+          sector: data.location?.sector ?? null,
+          cell: data.location?.cell ?? null,
+          village: data.location?.village ?? null,
           createdAt: new Date(),
           updatedAt: new Date(),
         });
@@ -195,7 +206,7 @@ export class UserService {
     }
 
     // Section 16.2: names of the changed fields only, never their values.
-    const changedFields = Object.entries({ email, phoneNumber, firstName, lastName, dateOfBirth, gender, address })
+    const changedFields = Object.entries({ email, phoneNumber, firstName, lastName, dateOfBirth, gender, address, location: data.location })
       .filter(([, v]) => v !== undefined)
       .map(([k]) => k);
     const [who] = await db.select({ userType: users.userType }).from(users).where(eq(users.userId, userId)).limit(1);
@@ -747,11 +758,11 @@ export class UserService {
 // The contact fields to write. A changed email or phone loses its verified mark, so a verified
 // account cannot swap in an address its owner never proved they control.
 const contactChanges = (
-  current: { email: string; phoneNumber: string | null },
+  current: { email: string | null; phoneNumber: string | null },
   next: { email?: string; phoneNumber?: string },
 ) => ({
   ...(next.email && { email: next.email }),
-  ...(next.email && next.email !== current.email.toLowerCase() && { emailVerified: null }),
+  ...(next.email && next.email !== current.email?.toLowerCase() && { emailVerified: null }),
   ...(next.phoneNumber && { phoneNumber: next.phoneNumber }),
   ...(next.phoneNumber && next.phoneNumber !== current.phoneNumber && { phoneVerified: null }),
 });

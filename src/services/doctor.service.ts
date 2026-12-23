@@ -50,7 +50,7 @@ export class DoctorService {
 
     if (existingUser[0]) {
       throw new ConflictError(
-        `User with ${existingUser[0].email.toLowerCase() === email ? 'email' : 'phone number'} already exists`
+        `User with ${existingUser[0].email?.toLowerCase() === email ? 'email' : 'phone number'} already exists`
       );
     }
 

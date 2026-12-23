@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '../config/database';
 import { config } from '../config/env';
 import { users } from '../db/schemas';
-import { AuthenticationError, NotFoundError } from '../utils/errors';
+import { AuthenticationError, NotFoundError, ValidationError } from '../utils/errors';
 import { emailService } from './email.service';
 import { webLink } from './site-url';
 
@@ -16,6 +16,8 @@ export const requestEmailVerification = async (userId: string): Promise<{ alread
   const [user] = await db.select().from(users).where(eq(users.userId, userId)).limit(1);
   if (!user) throw new NotFoundError('User');
   if (user.emailVerified) return { alreadyVerified: true };
+  // Accounts made with a phone number have no email until the person adds one.
+  if (!user.email) throw new ValidationError('Add an email address to your profile first');
 
   const token = jwt.sign({ userId, email: user.email, purpose: 'email_verify' }, config.jwt.secret, {
     expiresIn: TOKEN_LIFETIME,

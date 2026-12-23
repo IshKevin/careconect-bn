@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import { districtSchema } from '../utils/rwanda-locations';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../middleware/authMiddleware';
 import { auditActivity, auditRead } from '../middleware/auditMiddleware';
@@ -112,7 +113,7 @@ export const pharmacyRouter = Router();
 
 // ---- patients
 pharmacyRouter.get('/directory', requireAuth, handle((req) =>
-  pharmacyDirectory(parse(z.object({ district: optional(100), deliversTo: optional(100), q: optional(100) }), req.query))));
+  pharmacyDirectory(parse(z.object({ district: districtSchema.optional(), deliversTo: districtSchema.optional(), q: optional(100) }), req.query))));
 
 pharmacyRouter.post('/orders', requireAuth, patientOnly, requireFeature('pharmacy_orders'), auditActivity, handle((req) =>
   sendPrescription(req.user!.userId, parse(z.object({
@@ -120,7 +121,7 @@ pharmacyRouter.post('/orders', requireAuth, patientOnly, requireFeature('pharmac
     facilityId: uuid,
     fulfilment: z.enum(['collection', 'delivery']),
     deliveryAddress: optional(500),
-    deliveryDistrict: optional(100),
+    deliveryDistrict: districtSchema.optional(),
   }).strict(), req.body) as SendPrescriptionInput), 201));
 pharmacyRouter.get('/orders/mine', requireAuth, patientOnly, handle((req) => myPharmacyOrders(req.user!.userId)));
 pharmacyRouter.get('/orders/mine/:orderId', requireAuth, patientOnly, handle((req) => myPharmacyOrder(req.user!.userId, id(req, 'orderId'))));
@@ -212,7 +213,7 @@ pharmacyRouter.post('/:facilityId/orders/:orderId/:action', requireAuth, auditAc
 export const laboratoryRouter = Router();
 
 // ---- patients and clinicians
-laboratoryRouter.get('/directory', requireAuth, handle((req) => laboratoryDirectory(parse(z.object({ district: optional(100), q: optional(100) }), req.query))));
+laboratoryRouter.get('/directory', requireAuth, handle((req) => laboratoryDirectory(parse(z.object({ district: districtSchema.optional(), q: optional(100) }), req.query))));
 laboratoryRouter.get('/orders/mine', requireAuth, patientOnly, handle((req) => myLabOrders(req.user!.userId)));
 laboratoryRouter.get('/history/mine/:testCode', requireAuth, patientOnly, handle((req) =>
   resultHistory(actor(req), req.user!.userId, parse(text(30), req.params.testCode))));

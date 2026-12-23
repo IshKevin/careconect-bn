@@ -11,6 +11,7 @@ import { z, ZodIssue } from 'zod';
 import { logger } from '../config/logger';
 import { finishAuditEvent, recordAuditEvent } from '../services/audit.service';
 import { maskEmail } from '../services/delivery-ledger';
+import { maskPhone } from '../services/channels/sms';
 import { createHmac } from 'crypto';
 import { config } from '../config/env';
 
@@ -71,7 +72,14 @@ export class AuthController {
       } catch (loginError) {
         // Failed sign-ins are security events (PF17). The attempted address is kept, never the password.
         if (isAppError(loginError)) {
-          await this.recordAuthActivity(req, undefined, loginError.statusCode, { attemptedEmail: maskEmail(data.email.trim().toLowerCase()), attemptedEmailKey: attemptKey(data.email) });
+          await this.recordAuthActivity(
+            req,
+            undefined,
+            loginError.statusCode,
+            data.email
+              ? { attemptedEmail: maskEmail(data.email.trim().toLowerCase()), attemptedEmailKey: attemptKey(data.email) }
+              : { attemptedPhone: maskPhone(data.phoneNumber ?? ''), attemptedPhoneKey: attemptKey(data.phoneNumber ?? '') },
+          );
         }
         throw loginError;
       }

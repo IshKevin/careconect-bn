@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { sql } from 'drizzle-orm';
+import { db } from '../config/database';
 import * as AdminController from '../controllers/admin.controller';
 import { requireAuth } from '../middleware/authMiddleware';
 import { requireRole } from '../middleware/roleMiddleware';
@@ -13,8 +15,10 @@ import { listPendingLabTests, reviewLabTest } from '../services/laboratory.servi
 import { listPendingServices, reviewService } from '../services/facility-catalogue.service';
 import { ORGANIZATION_TYPES } from '../db/schemas/organizations';
 import { listRefunds } from '../services/refund.service';
+import { paymentService } from '../services/payment.service';
 import { getReconciliationRun, listReconciliationRuns, runReconciliation } from '../services/reconciliation.service';
 import { ValidationError } from '../utils/errors';
+import { districtSchema } from '../utils/rwanda-locations';
 import { auditActivity, auditRead } from '../middleware/auditMiddleware';
 
 const facilityFields = {
@@ -22,7 +26,7 @@ const facilityFields = {
   name: z.string().min(2).max(255),
   facilityType: z.enum(FACILITY_TYPES),
   registrationNumber: z.string().min(3).max(100),
-  district: z.string().max(100).optional(),
+  district: districtSchema.optional(),
   contactEmail: z.string().email().optional(),
   contactPhone: z.string().max(20).optional(),
   settlementAccountRef: z.string().max(255).optional(),
@@ -40,7 +44,7 @@ const organizationFields = {
   name: z.string().trim().min(2).max(255),
   registrationNumber: z.string().trim().min(3).max(100),
   organizationType: z.enum(ORGANIZATION_TYPES).optional(),
-  district: z.string().max(100).optional(),
+  district: districtSchema.optional(),
   contactEmail: z.string().email().optional(),
   contactPhone: z.string().max(20).optional(),
 };
@@ -153,6 +157,28 @@ router.patch('/organizations/:organizationId', ...adminOnly, handle(async (req) 
 
 // Refund queue and reconciliation (PAY-07).
 router.get('/refunds', ...adminOnly, handle((req) => listRefunds(typeof req.query.status === 'string' ? req.query.status : undefined)));
+// 0030: district values from before the official list that did not match any of the 30 districts.
+// They were kept as they were; the facility or organization should be given a district from the list.
+router.get('/location-reviews', ...adminOnly, handle(async () => db.execute(sql`
+  SELECT r.review_id AS "reviewId", r.table_name AS "tableName", r.row_id AS "rowId", r.column_name AS "columnName",
+    r.old_value AS "oldValue", r.created_at AS "createdAt",
+    coalesce(f.name, o.name) AS "name",
+    CASE WHEN r.column_name = 'district' THEN coalesce(f.district, o.district) = r.old_value
+         ELSE f.delivery_districts ? r.old_value END AS "stillPresent"
+  FROM location_reviews r
+  LEFT JOIN facilities f ON r.table_name = 'facilities' AND f.facility_id = r.row_id
+  LEFT JOIN organizations o ON r.table_name = 'organizations' AND o.organization_id = r.row_id
+  WHERE r.resolved_at IS NULL ORDER BY r.created_at LIMIT 500`)));
+
+// Payment attempts with their provider (Pesapal, MTN MoMo, Airtel Money, demo).
+router.get('/payments', ...adminOnly, handle((req) => {
+  const q = z.object({
+    provider: z.enum(['pesapal', 'demo', 'mtn_momo', 'airtel_money']).optional(),
+    status: z.enum(['pending', 'completed', 'failed', 'reversed', 'invalid']).optional(),
+  }).safeParse(req.query);
+  if (!q.success) throw new ValidationError('Invalid filter');
+  return paymentService.listPayments(q.data);
+}));
 router.post('/reconciliation/runs', ...adminOnly, handle((req) => runReconciliation(req.user!.userId)));
 router.get('/reconciliation/runs', ...adminOnly, handle(() => listReconciliationRuns()));
 router.get('/reconciliation/runs/:runId', ...adminOnly, handle(async (req) => {

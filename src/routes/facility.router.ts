@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAuth } from '../middleware/authMiddleware';
 import { auditActivity, auditRead } from '../middleware/auditMiddleware';
 import { ValidationError } from '../utils/errors';
+import { districtSchema } from '../utils/rwanda-locations';
 import { membershipRoleEnum, membershipStatusEnum } from '../db/schemas/organizations';
 import { createDepartment, listDepartments, updateDepartment } from '../services/department.service';
 import {
@@ -115,7 +116,7 @@ const registrationSchema = z.object({
   facilityName: z.string().trim().min(2).max(255),
   facilityType: z.enum(FACILITY_TYPES),
   facilityRegistrationNumber: z.string().trim().min(3).max(100),
-  district: optionalText(100),
+  district: districtSchema.optional(),
   address: optionalText(500),
   contactEmail: z.string().email().optional(),
   contactPhone: optionalText(20),
@@ -127,7 +128,11 @@ const registrationSchema = z.object({
 }).strict();
 const hours = z.object({ open: time, close: time });
 const profileSchema = z.object({
-  district: z.string().trim().max(100).nullable().optional(),
+  district: districtSchema.nullable().optional(),
+  // 0030: below the district; text until the NISR list is imported.
+  sector: z.string().trim().max(100).nullable().optional(),
+  cell: z.string().trim().max(100).nullable().optional(),
+  village: z.string().trim().max(100).nullable().optional(),
   address: z.string().trim().max(500).nullable().optional(),
   latitude: z.number().min(-90).max(90).nullable().optional(),
   longitude: z.number().min(-180).max(180).nullable().optional(),
@@ -137,7 +142,7 @@ const profileSchema = z.object({
   contactPhone: z.string().trim().max(20).nullable().optional(),
   offersCollection: z.boolean().optional(),
   offersDelivery: z.boolean().optional(),
-  deliveryDistricts: z.array(z.string().trim().min(2).max(100)).max(30).nullable().optional(),
+  deliveryDistricts: z.array(districtSchema).max(30).nullable().optional(),
 }).strict();
 const serviceSchema = z.object({
   name: z.string().trim().min(2).max(150),
@@ -168,7 +173,7 @@ const APPOINTMENT_ACTIONS = ['confirm', 'cancel', 'no-show', 'check-in'] as cons
 
 // ---------------------------------------------------------------- public directory (no sign-in)
 router.get('/directory', handle((req) => Promise.resolve(parse(z.object({
-  district: optionalText(100), type: z.enum(FACILITY_TYPES).optional(), q: optionalText(100), specialty: optionalText(100),
+  district: districtSchema.optional(), type: z.enum(FACILITY_TYPES).optional(), q: optionalText(100), specialty: optionalText(100),
 }), req.query) as { district?: string; type?: string; q?: string; specialty?: string }).then((f) => facilityDirectory({ district: f.district, facilityType: f.type, q: f.q, specialty: f.specialty }))));
 router.get('/directory/:facilityId', handle((req) => facilityDirectoryEntry(id(req, 'facilityId'))));
 router.get('/directory/services/:serviceId/slots', handle((req) => {

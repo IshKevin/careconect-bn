@@ -47,6 +47,26 @@ const envSchema = z.object({
   PESAPAL_CALLBACK_URL: z.string().url().optional(),
   PESAPAL_REFUNDS_ENABLED: z.enum(['true', 'false']).default('false'),
   DEMO_PAYMENTS_ENABLED: z.enum(['true', 'false']).default('false'),
+  // MTN MoMo Collections (https://momodeveloper.mtn.com). Without the subscription key, API user and API key the
+  // provider is unavailable. Sandbox: base https://sandbox.momodeveloper.mtn.com, target environment "sandbox"
+  // (the sandbox only takes currency EUR). Production: the base URL and target environment MTN Rwanda gives.
+  MTN_MOMO_BASE_URL: z.string().url().default('https://sandbox.momodeveloper.mtn.com'),
+  MTN_MOMO_TARGET_ENVIRONMENT: z.string().min(1).default('sandbox'),
+  MTN_MOMO_SUBSCRIPTION_KEY: z.string().optional(),
+  MTN_MOMO_API_USER: z.string().optional(),
+  MTN_MOMO_API_KEY: z.string().optional(),
+  MTN_MOMO_CALLBACK_URL: z.string().url().optional(),
+  MTN_MOMO_CURRENCY: z.string().length(3).default('RWF'),
+  // Airtel Money collections (https://developers.airtel.africa). Sandbox (UAT): https://openapiuat.airtel.africa;
+  // production: https://openapi.airtel.africa. Without the client id and secret the provider is unavailable.
+  // The callback URL is registered in the Airtel developer portal, not sent per request.
+  AIRTEL_MONEY_BASE_URL: z.string().url().default('https://openapiuat.airtel.africa'),
+  AIRTEL_MONEY_CLIENT_ID: z.string().optional(),
+  AIRTEL_MONEY_CLIENT_SECRET: z.string().optional(),
+  AIRTEL_MONEY_COUNTRY: z.string().length(2).default('RW'),
+  AIRTEL_MONEY_CURRENCY: z.string().length(3).default('RWF'),
+  // How long a phone may take to approve before the attempt is given up as expired.
+  MOBILE_MONEY_EXPIRY_MINUTES: z.string().transform(Number).default('15'),
   RECONCILIATION_INTERVAL_HOURS: z.coerce.number().min(0).default(24),
   // PC04: how often due appointment reminders are checked (0 turns reminders off).
   REMINDER_INTERVAL_MINUTES: z.coerce.number().min(0).default(10),
@@ -66,6 +86,19 @@ const envSchema = z.object({
   AT_BASE_URL: z.string().url().optional(),
   // Secret part of the delivery-report address given to the SMS provider.
   SMS_WEBHOOK_TOKEN: z.string().min(24, 'SMS_WEBHOOK_TOKEN must be at least 24 characters').optional(),
+  // Rwanda access: sign-in by SMS code. Development only: also write the code to the log, so it can be
+  // tried with SMS_PROVIDER=log (refused in production).
+  DEV_LOG_SIGN_IN_CODES: z.enum(['true', 'false']).default('false'),
+  // Rwanda access: USSD menus for basic phones (Africa's Talking USSD callback). Off by default.
+  USSD_ENABLED: z.enum(['true', 'false']).default('false'),
+  // Secret part of the callback address given to Africa's Talking (or sent as X-Ussd-Token).
+  USSD_WEBHOOK_TOKEN: z.string().min(24, 'USSD_WEBHOOK_TOKEN must be at least 24 characters').optional(),
+  // Optional comma-separated list of IP addresses allowed to call the USSD callback.
+  USSD_ALLOWED_IPS: z.string().optional(),
+  // DRAFT: the USSD short code (for example *123#) is an owner decision; shown in the apps only.
+  USSD_SERVICE_CODE: z.string().max(20).optional(),
+  // How long a USSD menu session is kept between screens.
+  USSD_SESSION_SECONDS: z.coerce.number().int().min(30).max(900).default(180),
   // Push: Expo's push service (the mobile app is an Expo app).
   PUSH_PROVIDER: z.enum(['none', 'expo']).default('none'),
   EXPO_ACCESS_TOKEN: z.string().optional(),
@@ -211,6 +244,13 @@ if (parsed.SMS_PROVIDER === 'africastalking' && (!parsed.AT_USERNAME || !parsed.
   throw new Error('SMS_PROVIDER=africastalking needs AT_USERNAME and AT_API_KEY');
 }
 
+if (parsed.DEV_LOG_SIGN_IN_CODES === 'true' && parsed.NODE_ENV === 'production') {
+  throw new Error('DEV_LOG_SIGN_IN_CODES writes sign-in codes to the log and is not allowed in production');
+}
+if (parsed.USSD_ENABLED === 'true' && !parsed.USSD_WEBHOOK_TOKEN) {
+  throw new Error('USSD_ENABLED=true needs USSD_WEBHOOK_TOKEN');
+}
+
 if (parsed.AI_SERVICE_URL && !parsed.AI_SERVICE_TOKEN) {
   throw new Error('AI_SERVICE_URL is set but AI_SERVICE_TOKEN is missing');
 }
@@ -310,11 +350,19 @@ export const config = {
       baseUrl: (envVars.AT_BASE_URL ?? (envVars.AT_USERNAME === 'sandbox' ? 'https://api.sandbox.africastalking.com' : 'https://api.africastalking.com')).replace(/\/+$/, ''),
       webhookToken: envVars.SMS_WEBHOOK_TOKEN,
     },
+    devLogSignInCodes: envVars.DEV_LOG_SIGN_IN_CODES === 'true',
     push: {
       provider: envVars.PUSH_PROVIDER,
       accessToken: envVars.EXPO_ACCESS_TOKEN,
       url: envVars.EXPO_PUSH_URL.replace(/\/+$/, ''),
     },
+  },
+  ussd: {
+    enabled: envVars.USSD_ENABLED === 'true',
+    webhookToken: envVars.USSD_WEBHOOK_TOKEN,
+    allowedIps: (envVars.USSD_ALLOWED_IPS ?? '').split(',').map((ip) => ip.trim()).filter(Boolean),
+    serviceCode: envVars.USSD_SERVICE_CODE ?? null,
+    sessionSeconds: envVars.USSD_SESSION_SECONDS,
   },
   ai: {
     serviceUrl: envVars.AI_SERVICE_URL?.replace(/\/+$/, ''),
@@ -393,6 +441,23 @@ export const config = {
     currency: envVars.DEFAULT_CURRENCY,
   },
   demoPaymentsEnabled: envVars.DEMO_PAYMENTS_ENABLED === 'true',
+  mtnMomo: {
+    baseUrl: envVars.MTN_MOMO_BASE_URL.replace(/\/+$/, ''),
+    targetEnvironment: envVars.MTN_MOMO_TARGET_ENVIRONMENT,
+    subscriptionKey: envVars.MTN_MOMO_SUBSCRIPTION_KEY,
+    apiUser: envVars.MTN_MOMO_API_USER,
+    apiKey: envVars.MTN_MOMO_API_KEY,
+    callbackUrl: envVars.MTN_MOMO_CALLBACK_URL,
+    currency: envVars.MTN_MOMO_CURRENCY,
+  },
+  airtelMoney: {
+    baseUrl: envVars.AIRTEL_MONEY_BASE_URL.replace(/\/+$/, ''),
+    clientId: envVars.AIRTEL_MONEY_CLIENT_ID,
+    clientSecret: envVars.AIRTEL_MONEY_CLIENT_SECRET,
+    country: envVars.AIRTEL_MONEY_COUNTRY,
+    currency: envVars.AIRTEL_MONEY_CURRENCY,
+  },
+  mobileMoneyExpiryMinutes: envVars.MOBILE_MONEY_EXPIRY_MINUTES,
 
   email: {
     resendApiKey: envVars.RESEND_API_KEY,

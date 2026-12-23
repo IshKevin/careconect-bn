@@ -76,6 +76,165 @@
         "sponsor"
       ]
     },
+    "RwandaProvince": {
+      "description": "One of Rwanda's five provinces (Kigali City counts as one). Codes, not display names; apps show the name in the reader's language.",
+      "type": "string",
+      "enum": [
+        "kigali",
+        "northern",
+        "southern",
+        "eastern",
+        "western"
+      ]
+    },
+    "RwandaDistrict": {
+      "description": "One of Rwanda's 30 districts, written as the district's official name. RwandaDistrictsByProvince says which province each is in.",
+      "type": "string",
+      "enum": [
+        "Gasabo",
+        "Kicukiro",
+        "Nyarugenge",
+        "Burera",
+        "Gakenke",
+        "Gicumbi",
+        "Musanze",
+        "Rulindo",
+        "Gisagara",
+        "Huye",
+        "Kamonyi",
+        "Muhanga",
+        "Nyamagabe",
+        "Nyanza",
+        "Nyaruguru",
+        "Ruhango",
+        "Bugesera",
+        "Gatsibo",
+        "Kayonza",
+        "Kirehe",
+        "Ngoma",
+        "Nyagatare",
+        "Rwamagana",
+        "Karongi",
+        "Ngororero",
+        "Nyabihu",
+        "Nyamasheke",
+        "Rubavu",
+        "Rusizi",
+        "Rutsiro"
+      ]
+    },
+    "RwandaDistrictsByProvince": {
+      "description": "The one list of which districts are in which province. Every app keeps a constant of this exact type, so a change here fails their type check until they follow it. scripts/validate.mjs checks it names each RwandaDistrict once.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kigali",
+        "northern",
+        "southern",
+        "eastern",
+        "western"
+      ],
+      "properties": {
+        "kigali": {
+          "type": "array",
+          "items": { "enum": ["Gasabo", "Kicukiro", "Nyarugenge"] },
+          "minItems": 3,
+          "maxItems": 3,
+          "uniqueItems": true
+        },
+        "northern": {
+          "type": "array",
+          "items": { "enum": ["Burera", "Gakenke", "Gicumbi", "Musanze", "Rulindo"] },
+          "minItems": 5,
+          "maxItems": 5,
+          "uniqueItems": true
+        },
+        "southern": {
+          "type": "array",
+          "items": { "enum": ["Gisagara", "Huye", "Kamonyi", "Muhanga", "Nyamagabe", "Nyanza", "Nyaruguru", "Ruhango"] },
+          "minItems": 8,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "eastern": {
+          "type": "array",
+          "items": { "enum": ["Bugesera", "Gatsibo", "Kayonza", "Kirehe", "Ngoma", "Nyagatare", "Rwamagana"] },
+          "minItems": 7,
+          "maxItems": 7,
+          "uniqueItems": true
+        },
+        "western": {
+          "type": "array",
+          "items": { "enum": ["Karongi", "Ngororero", "Nyabihu", "Nyamasheke", "Rubavu", "Rusizi", "Rutsiro"] },
+          "minItems": 7,
+          "maxItems": 7,
+          "uniqueItems": true
+        }
+      }
+    },
+    "RwandaLocation": {
+      "description": "Where someone or something is in Rwanda. The district is from the shared list and the province follows from it. Sector, cell and village are free text until the official NISR list is imported.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "province",
+        "district",
+        "sector",
+        "cell",
+        "village"
+      ],
+      "properties": {
+        "province": {
+          "anyOf": [
+            { "$ref": "#/$defs/RwandaProvince" },
+            { "type": "null" }
+          ]
+        },
+        "district": {
+          "anyOf": [
+            { "$ref": "#/$defs/RwandaDistrict" },
+            { "type": "null" }
+          ]
+        },
+        "sector": {
+          "type": ["string", "null"],
+          "maxLength": 100
+        },
+        "cell": {
+          "type": ["string", "null"],
+          "maxLength": 100
+        },
+        "village": {
+          "type": ["string", "null"],
+          "maxLength": 100
+        }
+      }
+    },
+    "RwandaLocationInput": {
+      "description": "A location to save. The server works out the province from the district. Leave a field out to keep it; send null to clear it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "district": {
+          "anyOf": [
+            { "$ref": "#/$defs/RwandaDistrict" },
+            { "type": "null" }
+          ]
+        },
+        "sector": {
+          "type": ["string", "null"],
+          "maxLength": 100
+        },
+        "cell": {
+          "type": ["string", "null"],
+          "maxLength": 100
+        },
+        "village": {
+          "type": ["string", "null"],
+          "maxLength": 100
+        }
+      }
+    },
     "SuccessEnvelope": {
       "description": "Every successful backend response. `data` is the contract named for the endpoint.",
       "type": "object",

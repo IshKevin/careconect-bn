@@ -59,7 +59,9 @@
         "provider": {
           "enum": [
             "pesapal",
-            "demo"
+            "demo",
+            "mtn_momo",
+            "airtel_money"
           ]
         }
       }

@@ -13,6 +13,12 @@ export const userProfiles = pgTable('user_profiles', {
   dateOfBirth: date('date_of_birth', { mode: 'string' }),
   gender: varchar('gender', { length: 20 }),
   address: text('address'),
+  // 0030: where the person lives. district is one of the 30 (src/utils/rwanda-locations.ts); the
+  // province follows from it. Sector, cell and village are text until the NISR list is imported.
+  district: varchar('district', { length: 100 }),
+  sector: varchar('sector', { length: 100 }),
+  cell: varchar('cell', { length: 100 }),
+  village: varchar('village', { length: 100 }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

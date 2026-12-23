@@ -7,7 +7,8 @@ import { AuthorizationError, ConflictError, NotFoundError, PaymentError, Validat
 import { PesapalClient } from './pesapal.client';
 
 // Refund policy (default, pending owner confirmation):
-//  - Only a completed Pesapal payment can be refunded.
+//  - Only a completed payment can be refunded. Pesapal refunds can be automatic (below); MTN MoMo and
+//    Airtel Money refunds are always made by hand in the operator's portal and then marked processed.
 //  - Total refunds (pending, approved and processed) cannot exceed what was paid.
 //  - The admin who requests a refund cannot approve it. A second admin decides.
 //  - Automatic processing through Pesapal runs only when PESAPAL_REFUNDS_ENABLED=true.
@@ -90,11 +91,13 @@ export const decideRefund = async (
     .where(eq(refunds.refundId, refundId))
     .returning();
 
-  if (!config.pesapal.refundsEnabled) {
+  const [tx] = await db.select().from(paymentTransactions).where(eq(paymentTransactions.id, refund.transactionId)).limit(1);
+  // MTN MoMo and Airtel Money refunds are made by hand in the operator's portal for now (their
+  // refund and disbursement APIs are not connected), then marked processed here.
+  if (!config.pesapal.refundsEnabled || tx?.provider !== 'pesapal') {
     return { ...approved, processing: 'manual' as const };
   }
 
-  const [tx] = await db.select().from(paymentTransactions).where(eq(paymentTransactions.id, refund.transactionId)).limit(1);
   try {
     const result = await pesapal.requestRefund({
       confirmationCode: tx.confirmationCode ?? '',

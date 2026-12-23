@@ -17,6 +17,7 @@ import {
   verificationQueue,
 } from '../services/insurance.service';
 import { actOnClaim, claimableInvoices, claimDetail, createClaim, listClaims, reconciliation, type ClaimAction } from '../services/claims.service';
+import { getCostSplit, setCostSplit } from '../services/cost-split.service';
 import { decideSponsor, myProfile, sponsorHistory, submitProfile, verificationQueue as sponsorQueue } from '../services/sponsor-verification.service';
 import { checkIdentityWithProvider, identityDetail, identityStatus, recordManualIdentityCheck, revokeIdentityCheck } from '../services/identity.service';
 import { partnerDispatchEvent } from '../services/dispatch.service';
@@ -83,6 +84,12 @@ const insurerBody = z.object({
   kind: z.enum(['public', 'community', 'private', 'other']),
   active: z.boolean().optional(),
   eligibilityPartnerId: uuid.nullable().optional(),
+  // 0030: a DRAFT co-payment rule (owners have not decided any); null removes it.
+  copayRule: z.object({
+    kind: z.enum(['patient_percent', 'patient_fixed']),
+    value: z.number().min(0).max(100_000_000),
+    note: z.string().trim().max(300).nullable().optional(),
+  }).nullable().optional(),
 });
 type InsurerInput = Parameters<typeof saveInsurer>[0];
 r.get('/insurers', requireAuth, wrap(() => listInsurers(false)));
@@ -103,6 +110,9 @@ const coverageBody = z.object({
   holder: z.enum(['self', 'family_member', 'employer']).optional(),
   validFrom: date.optional(),
   validTo: date.optional(),
+  // 0030: Mutuelle de Santé only (required there): the household head and the coverage year.
+  householdHeadName: z.string().trim().max(200).nullable().optional(),
+  coverageYear: z.string().trim().regex(/^\d{4}(\/\d{4})?$/, 'Use a year such as 2026 or 2026/2027').nullable().optional(),
 });
 const patientOnly = [requireAuth, requireRole(['patient'])];
 r.get('/insurance/coverages', ...patientOnly, wrap((req) => patientCoverages(actor(req), req.user!.userId)));
@@ -138,6 +148,16 @@ r.get('/claims', requireAuth, wrap((req) => {
 }));
 r.get('/claims/claimable', requireAuth, wrap((req) => claimableInvoices(actor(req), parse(uuid, req.query.patientId))));
 r.get('/claims/reconciliation', requireAuth, wrap((req) => reconciliation(actor(req), parse(uuid.optional(), req.query.facilityId))));
+// 0030: a bill split between the insurer (for example Mutuelle de Santé) and the patient.
+r.get('/claims/invoices/:invoiceId/cost-split', requireAuth, wrap((req) =>
+  getCostSplit(actor(req), id(req, 'invoiceId'), parse(uuid.optional(), req.query.coverageId))));
+r.put('/claims/invoices/:invoiceId/cost-split', requireAuth, auditActivity, wrap((req) =>
+  setCostSplit(actor(req), id(req, 'invoiceId'), parse(z.object({
+    coverageId: uuid.nullable(),
+    insurerShare: z.number().min(0).max(99_999_999).nullable(),
+    patientShare: z.number().min(0).max(99_999_999).nullable(),
+    note: z.string().trim().max(300).optional(),
+  }).strict(), req.body) as Parameters<typeof setCostSplit>[2])));
 r.post('/claims', requireAuth, auditActivity, wrap(async (req, res) => {
   const body = parse(z.object({ invoiceId: uuid, coverageId: uuid, amountClaimed: z.number().positive().max(100_000_000) }), req.body);
   const claim = await createClaim(actor(req), body as Parameters<typeof createClaim>[1]);

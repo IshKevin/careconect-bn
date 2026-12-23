@@ -243,7 +243,7 @@ export const reconciliation = async (actor: Actor, facilityId?: string) => {
   const scope = facilityId ? sql`AND ${invoiceFacility} = ${facilityId}` : sql``;
   const claims = await rows(sql`
     SELECT cl.claim_id, cl.claim_number, cl.status, cl.amount_claimed, cl.amount_approved, cl.amount_paid, cl.coverage_id,
-      inv.invoice_id, inv.invoice_number, inv.total_amount, inv.invoice_status, inv.invoice_date,
+      inv.invoice_id, inv.invoice_number, inv.total_amount, inv.invoice_status, inv.invoice_date, inv.insurer_share,
       cv.status AS coverage_status,
       (SELECT coalesce(sum(pt.amount), 0) FROM payment_transactions pt WHERE pt.invoice_id = inv.invoice_id AND pt.status = 'completed') AS patient_paid
     FROM insurance_claims cl JOIN invoices inv ON inv.invoice_id = cl.invoice_id
@@ -262,6 +262,8 @@ export const reconciliation = async (actor: Actor, facilityId?: string) => {
     approved += cents(c.amount_approved);
     paid += cents(c.amount_paid);
     if (cents(c.amount_claimed) > cents(c.total_amount)) add('The claim is for more than the invoice total');
+    // 0030: when the bill is split, the insurer is asked for at most its share.
+    if (c.insurer_share !== null && c.insurer_share !== undefined && cents(c.amount_claimed) > cents(c.insurer_share)) add('The claim is for more than the insurer share recorded on the bill');
     if (['cancelled', 'refunded'].includes(c.invoice_status as string)) add(`The invoice is ${c.invoice_status} but the claim is still ${c.status}`);
     if (cents(c.amount_paid) + cents(c.patient_paid) > cents(c.total_amount)) add('The insurer and the patient together paid more than the invoice total');
     if (c.status === 'paid' && c.invoice_status !== 'paid' && cents(c.amount_paid) + cents(c.patient_paid) >= cents(c.total_amount)) {

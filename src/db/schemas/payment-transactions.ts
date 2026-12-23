@@ -1,9 +1,9 @@
-import { pgTable, uuid, text, pgEnum, numeric, jsonb, timestamp, index } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, pgEnum, numeric, jsonb, timestamp, index, varchar, integer } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { invoices } from './invoices';
 import { users } from './users';
 
-export const paymentProviderEnum = pgEnum('payment_provider', ['pesapal', 'demo']);
+export const paymentProviderEnum = pgEnum('payment_provider', ['pesapal', 'demo', 'mtn_momo', 'airtel_money']);
 
 export const paymentTransactionStatusEnum = pgEnum('payment_transaction_status', [
   'pending',
@@ -30,6 +30,13 @@ export const paymentTransactions = pgTable(
     currency: text('currency').notNull(),
     status: paymentTransactionStatusEnum('status').default('pending').notNull(),
     rawStatus: jsonb('raw_status'),
+    // Mobile money (0030): the number asked to approve, the operator's own reference, why it failed,
+    // and when the status was last asked of the provider.
+    payerPhone: varchar('payer_phone', { length: 20 }),
+    providerReference: varchar('provider_reference', { length: 200 }),
+    failureReason: varchar('failure_reason', { length: 40 }),
+    lastCheckedAt: timestamp('last_checked_at', { withTimezone: true }),
+    statusChecks: integer('status_checks').default(0).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
     completedAt: timestamp('completed_at', { withTimezone: true }),

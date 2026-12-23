@@ -34,5 +34,8 @@ export const getConfig = async () => {
             maxSizeMb: Math.round(config.storage.maxBytes / 1024 / 1024),
             allowedTypes: [...ALLOWED_TYPES],
         },
+        // Rwanda access: sign-in by SMS code needs an SMS provider; USSD is off unless switched on.
+        phoneSignIn: { enabled: config.notifications.sms.provider !== 'none' },
+        ussd: { enabled: config.ussd.enabled, serviceCode: config.ussd.serviceCode },
     };
 };

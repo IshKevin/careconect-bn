@@ -17,6 +17,7 @@ import { assertEmailVerified } from './access.service';
 import { assertCanManageFacility, assertFacilityOperational, FacilityActor, getFacilityOrThrow, isPlatformAdmin } from './facility-access.service';
 import { notifyFacilityRoles, notifyUsers } from './facility-notification.service';
 import { AuthorizationError, ConflictError, NotFoundError, ValidationError, isUniqueViolation } from '../utils/errors';
+import { provinceOf } from '../utils/rwanda-locations';
 
 // FA01 registration and review, FA02 profile, FA15 suspension, and the public facility directory.
 
@@ -267,6 +268,10 @@ const settleRegistrant = async (tx: Tx, facility: typeof facilities.$inferSelect
 
 export interface ProfileInput {
   district?: string | null;
+  // 0030: below the district; text until the NISR list is imported.
+  sector?: string | null;
+  cell?: string | null;
+  village?: string | null;
   address?: string | null;
   latitude?: number | null;
   longitude?: number | null;
@@ -281,7 +286,7 @@ export interface ProfileInput {
 }
 
 const PROFILE_FIELDS: (keyof ProfileInput)[] = [
-  'district', 'address', 'latitude', 'longitude', 'openingHours', 'description', 'contactEmail', 'contactPhone',
+  'district', 'sector', 'cell', 'village', 'address', 'latitude', 'longitude', 'openingHours', 'description', 'contactEmail', 'contactPhone',
   'offersCollection', 'offersDelivery', 'deliveryDistricts',
 ];
 const PHARMACY_FIELDS: (keyof ProfileInput)[] = ['offersCollection', 'offersDelivery', 'deliveryDistricts'];
@@ -294,7 +299,8 @@ export const getFacilityProfile = async (facilityId: string) => {
     .from(organizations)
     .where(eq(organizations.organizationId, facility.organizationId))
     .limit(1);
-  return { ...facility, organizationName: organization?.name, organizationStatus };
+  // 0030: the province follows from the district (null while an older value waits for review).
+  return { ...facility, province: provinceOf(facility.district), organizationName: organization?.name, organizationStatus };
 };
 
 /**

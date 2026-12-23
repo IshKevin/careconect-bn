@@ -153,11 +153,16 @@ export const getActiveSponsoredPatientIds = async (sponsorUserId: string): Promi
   return rows.map((row) => row.patientUserId);
 };
 
-// Money-moving and booking actions need a verified email address (EML-04).
+// Money-moving and booking actions need a verified way to reach the person (EML-04): a confirmed
+// email address, or a confirmed phone number for people who signed up by SMS and have no email.
 export const assertEmailVerified = async (userId: string): Promise<void> => {
-  const [row] = await db.select({ emailVerified: users.emailVerified }).from(users).where(eq(users.userId, userId)).limit(1);
-  if (!row?.emailVerified) {
-    throw new AuthorizationError('EMAIL_NOT_VERIFIED: verify your email address before this action');
+  const [row] = await db
+    .select({ emailVerified: users.emailVerified, phoneVerified: users.phoneVerified })
+    .from(users)
+    .where(eq(users.userId, userId))
+    .limit(1);
+  if (!row?.emailVerified && !row?.phoneVerified) {
+    throw new AuthorizationError('EMAIL_NOT_VERIFIED: confirm your email address or phone number before this action');
   }
 };
 

@@ -4,7 +4,8 @@ import { logger } from '../config/logger';
 import { invoices, paymentTransactions, reconciliationRuns, refunds } from '../db/schemas';
 import { paymentService } from './payment.service';
 
-// PAY-07. Compares our records with each other and re-checks old pending payments with Pesapal.
+// PAY-07. Compares our records with each other and re-checks old pending payments with their provider
+// (Pesapal, MTN MoMo, Airtel Money).
 // Read-only apart from resolving stale pending payments through the same path the IPN uses.
 // Every run is stored with its findings so an admin can review them.
 
@@ -19,7 +20,8 @@ export interface Finding {
     | 'amount_mismatch'
     | 'paid_invoice_without_payment'
     | 'over_refund'
-    | 'refund_failed';
+    | 'refund_failed'
+    | 'callback_unknown_reference';
   reference: string;
   detail: string;
 }
@@ -30,10 +32,10 @@ export const runReconciliation = async (triggeredBy: string) => {
   let resolvedCount = 0;
 
   try {
-    // 1. Pending payments older than the cut-off: ask Pesapal for the real status.
+    // 1. Pending payments older than the cut-off: ask the provider (Pesapal, MTN MoMo, Airtel Money) for the real status.
     const cutoff = new Date(Date.now() - STALE_PENDING_HOURS * 60 * 60 * 1000);
     const stale = await db
-      .select({ txRef: paymentTransactions.txRef })
+      .select({ txRef: paymentTransactions.txRef, provider: paymentTransactions.provider })
       .from(paymentTransactions)
       .where(and(eq(paymentTransactions.status, 'pending'), lt(paymentTransactions.createdAt, cutoff)))
       .limit(200);
@@ -42,13 +44,13 @@ export const runReconciliation = async (triggeredBy: string) => {
       try {
         const result = await paymentService.getPaymentStatus(tx.txRef, { userId: triggeredBy, userType: 'super_admin' });
         if (result.status === 'pending') {
-          findings.push({ type: 'stale_pending_unresolved', reference: tx.txRef, detail: 'Still pending at Pesapal' });
+          findings.push({ type: 'stale_pending_unresolved', reference: tx.txRef, detail: `Still pending at ${tx.provider}` });
         } else {
           resolvedCount += 1;
           findings.push({ type: 'stale_pending_resolved', reference: tx.txRef, detail: `Now ${result.status}` });
         }
       } catch (error) {
-        findings.push({ type: 'stale_pending_unresolved', reference: tx.txRef, detail: `Pesapal check failed: ${(error as Error).message.slice(0, 160)}` });
+        findings.push({ type: 'stale_pending_unresolved', reference: tx.txRef, detail: `${tx.provider} check failed: ${(error as Error).message.slice(0, 160)}` });
       }
     }
 
@@ -61,6 +63,7 @@ export const runReconciliation = async (triggeredBy: string) => {
         invoiceNumber: invoices.invoiceNumber,
         invoiceStatus: invoices.invoiceStatus,
         invoiceTotal: invoices.totalAmount,
+        patientShare: invoices.patientShare,
       })
       .from(paymentTransactions)
       .innerJoin(invoices, eq(invoices.invoiceId, paymentTransactions.invoiceId))
@@ -70,11 +73,13 @@ export const runReconciliation = async (triggeredBy: string) => {
       if (!['paid', 'refunded'].includes(row.invoiceStatus)) {
         findings.push({ type: 'payment_without_paid_invoice', reference: row.txRef, detail: `Invoice ${row.invoiceNumber} is ${row.invoiceStatus}` });
       }
-      if (Math.round(Number(row.txAmount) * 100) !== Math.round(Number(row.invoiceTotal) * 100)) {
+      // With an insurer split the patient pays only their share (0030).
+      const due = row.patientShare ?? row.invoiceTotal;
+      if (Math.round(Number(row.txAmount) * 100) !== Math.round(Number(due) * 100)) {
         findings.push({
           type: 'amount_mismatch',
           reference: row.txRef,
-          detail: `Paid ${row.txAmount} against invoice total ${row.invoiceTotal}`,
+          detail: row.patientShare ? `Paid ${row.txAmount} against the patient share ${row.patientShare}` : `Paid ${row.txAmount} against invoice total ${row.invoiceTotal}`,
         });
       }
     }
@@ -91,7 +96,7 @@ export const runReconciliation = async (triggeredBy: string) => {
         findings.push({
           type: 'paid_invoice_without_payment',
           reference: inv.invoiceNumber,
-          detail: `Invoice of ${inv.total} is marked paid with no completed Pesapal payment (check for a manual payment)`,
+          detail: `Invoice of ${inv.total} is marked paid with no completed online payment (check for a manual or insurer payment)`,
         });
       }
     }
@@ -120,6 +125,15 @@ export const runReconciliation = async (triggeredBy: string) => {
     const failedRefunds = await db.select({ refundId: refunds.refundId, reason: refunds.failureReason }).from(refunds).where(eq(refunds.status, 'failed'));
     for (const f of failedRefunds) {
       findings.push({ type: 'refund_failed', reference: f.refundId, detail: f.reason ?? 'Refund failed at Pesapal' });
+    }
+
+    // 5. Mobile money callbacks for references we do not know (last 7 days): a misrouted or forged call.
+    const unknownCallbacks = await db.execute(sql`
+      SELECT provider, reference, count(*)::int AS n FROM payment_callbacks
+      WHERE outcome = 'unknown_reference' AND received_at > now() - interval '7 days'
+      GROUP BY provider, reference ORDER BY max(received_at) DESC LIMIT 50`);
+    for (const c of unknownCallbacks as unknown as Record<string, unknown>[]) {
+      findings.push({ type: 'callback_unknown_reference', reference: String(c.reference ?? '(none)'), detail: `${c.n} ${c.provider} callback(s) for a reference IsanoMed did not create` });
     }
 
     const counts = await db

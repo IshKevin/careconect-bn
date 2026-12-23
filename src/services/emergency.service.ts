@@ -105,6 +105,8 @@ export interface RaiseSignalInput {
   /** The lowest level this signal can have, whatever the rules say (SOS; rules unavailable). */
   floor?: TriageLevel;
   location?: CaseLocation | null;
+  /** How the patient reached us, kept in the case history (USSD from a basic phone). */
+  channel?: 'app' | 'ussd';
 }
 
 export interface RaiseSignalResult {
@@ -184,7 +186,7 @@ export const raiseSignal = async (input: RaiseSignalInput): Promise<RaiseSignalR
             })
             .where(eq(emergencyCases.caseId, open.caseId));
           await tx.update(emergencySignals).set({ caseId: open.caseId }).where(eq(emergencySignals.signalId, signal.signalId));
-          await addEvent(tx, open.caseId, 'signal_added', null, { source: input.source, level, rules: signalRow.matchedRules });
+          await addEvent(tx, open.caseId, 'signal_added', null, { source: input.source, level, rules: signalRow.matchedRules, ...(input.channel ? { channel: input.channel } : {}) });
           if (raised) await addEvent(tx, open.caseId, 'level_raised', null, { from: open.level, to: caseLevel });
           if (input.location) await addEvent(tx, open.caseId, 'location_added', input.patientUserId, { accuracyM: input.location.accuracyM });
           return { caseId: open.caseId, opened: false, raisedTo: raised ? caseLevel : null, previous: open };
@@ -201,6 +203,7 @@ export const raiseSignal = async (input: RaiseSignalInput): Promise<RaiseSignalR
           rules: signalRow.matchedRules,
           ruleSet: input.evaluation.ruleSet,
           location: Boolean(input.location),
+          ...(input.channel ? { channel: input.channel } : {}),
         });
         await publishEvent(
           { type: 'alert.raised', subjectId: created.caseId, data: { patientId: input.patientUserId, level: caseLevel, source: input.source } },
@@ -501,7 +504,7 @@ export const toLocation = (input: LocationInput | undefined | null): CaseLocatio
 };
 
 /** EM07: pressing SOS. Always an emergency, whether or not the rule set can be loaded. */
-export const pressSos = async (patientUserId: string, input: { idempotencyKey: string; location?: LocationInput }) => {
+export const pressSos = async (patientUserId: string, input: { idempotencyKey: string; location?: LocationInput; channel?: 'app' | 'ussd' }) => {
   const facts: Facts = { 'sos.pressed': true };
   const evaluation = evaluate('redFlags', facts, await patientProfile(patientUserId));
   const result = await raiseSignal({
@@ -512,6 +515,7 @@ export const pressSos = async (patientUserId: string, input: { idempotencyKey: s
     evaluation,
     floor: 'emergency',
     location: toLocation(input.location),
+    channel: input.channel,
   });
   const settings = await getSettings();
   return {

@@ -1,6 +1,7 @@
 import { pgTable, uuid, varchar, pgEnum, timestamp } from 'drizzle-orm/pg-core';
 import { createSelectSchema } from 'drizzle-zod';
 import { z } from 'zod';
+import { locationInputSchema } from '../../utils/rwanda-locations';
 
 // Enums
 export const userTypeEnum = pgEnum('user_type', ['patient', 'doctor', 'nurse', 'staff', 'admin', 'super_admin', 'sponsor']);
@@ -9,7 +10,8 @@ export const accountStatusEnum = pgEnum('account_status', ['active', 'inactive',
 // Users table
 export const users = pgTable('users', {
   userId: uuid('user_id').primaryKey().defaultRandom().notNull(),
-  email: varchar('email', { length: 255 }).unique().notNull(),
+  // Null for a patient or sponsor who signed up with a phone number only (migration 0029).
+  email: varchar('email', { length: 255 }).unique(),
   phoneNumber: varchar('phone_number', { length: 20 }).unique(),
   passwordHash: varchar('password_hash', { length: 255 }).notNull(),
   userType: userTypeEnum('user_type').notNull(),
@@ -65,10 +67,18 @@ export const adminUpdateUserSchema = z.object({
 }).strict();
 
 // Authentication schemas
-export const userLoginSchema = z.object({
-  email: z.string().email('Invalid email format'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
-});
+// Email and password (everyone), or a confirmed +250 phone number and password (patients and
+// sponsors who chose a password; they can also sign in with an SMS code, see phone-auth.service).
+export const userLoginSchema = z
+  .object({
+    email: z.string().email('Invalid email format').optional(),
+    phoneNumber: z.string().regex(/^\+250\d{9}$/, 'Phone number must be in format +250XXXXXXXXX').optional(),
+    password: z.string().min(8, 'Password must be at least 8 characters'),
+  })
+  .refine((data) => Boolean(data.email) !== Boolean(data.phoneNumber), {
+    message: 'Give your email address or your phone number',
+    path: ['email'],
+  });
 
 export const userRegistrationSchema = z.object({
   email: z.string().email('Invalid email format'),
@@ -130,6 +140,8 @@ export const updateUserProfileSchema = z.object({
   dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   gender: z.enum(['male', 'female', 'other']).nullable().optional(),
   address: z.string().max(1000, 'Address too long').nullable().optional(),
+  // 0030: district from the list of 30; sector, cell and village as text.
+  location: locationInputSchema.optional(),
 });
 
 // Admin user management schemas
@@ -183,7 +195,7 @@ export const userFiltersSchema = z.object({
 // User with profile schema for common queries
 export const userWithProfileSchema = z.object({
   userId: z.string().uuid(),
-  email: z.string().email(),
+  email: z.string().email().nullable(),
   phoneNumber: z.string().nullable(),
   userType: z.enum(['patient', 'doctor', 'nurse', 'staff', 'admin', 'super_admin', 'sponsor']),
   accountStatus: z.enum(['active', 'inactive', 'suspended', 'pending_verification']),
@@ -198,6 +210,14 @@ export const userWithProfileSchema = z.object({
     dateOfBirth: z.string().nullable().optional(),
     gender: z.string().nullable().optional(),
     address: z.string().nullable().optional(),
+    // 0030: province, district, sector, cell, village (src/utils/rwanda-locations.ts).
+    location: z.object({
+      province: z.string().nullable(),
+      district: z.string().nullable(),
+      sector: z.string().nullable(),
+      cell: z.string().nullable(),
+      village: z.string().nullable(),
+    }).optional(),
   }).optional(),
 });
 

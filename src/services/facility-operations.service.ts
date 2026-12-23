@@ -562,6 +562,10 @@ export const facilityInvoices = async (facilityId: string, filters: { from?: str
       total: invoices.totalAmount,
       paidAt: invoices.paidAt,
       doctorId: invoices.doctorId,
+      // Rwanda: the patient, and the insurer / patient shares when staff split the bill (Mutuelle, RSSB, private).
+      patientId: invoices.patientId,
+      insurerShare: invoices.insurerShare,
+      patientShare: invoices.patientShare,
       doctorFirstName: doctorProfiles.firstName,
       doctorLastName: doctorProfiles.lastName,
       patientFirstName: patientProfiles.firstName,

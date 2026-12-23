@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { sql } from 'drizzle-orm';
 import { AuthorizationError, ConflictError, NotFoundError, ValidationError } from '../utils/errors';
 import { callPartner, digest, getPartner, PartnerCallError, partnerUsable, rows } from './partner-client.service';
+import type { CoPaymentRule } from './cost-split.service';
 
 // CC08, CC09: insurance coverage.
 //
@@ -33,6 +34,9 @@ const presentInsurer = (r: Record<string, unknown>) => ({
   eligibilityPartnerId: (r.eligibility_partner_id as string) ?? null,
   eligibilityPartnerName: (r.partner_name as string) ?? null,
   eligibilityIntegrationActive: r.partner_status === 'active',
+  // 0030: 'cbhi' for Mutuelle de Santé. The co-payment rule is always a DRAFT (see cost-split.service.ts).
+  scheme: (r.scheme as string) ?? null,
+  copayRule: (r.copay_rule as CoPaymentRule | null) ?? null,
 });
 
 export const listInsurers = async (includeInactive = false) =>
@@ -42,13 +46,23 @@ export const listInsurers = async (includeInactive = false) =>
       WHERE ${includeInactive ? sql`true` : sql`i.active`} ORDER BY i.name`)
   ).map(presentInsurer);
 
-export const saveInsurer = async (input: { insurerId?: string; name: string; kind: string; active?: boolean; eligibilityPartnerId?: string | null }) => {
+export const saveInsurer = async (input: {
+  insurerId?: string;
+  name: string;
+  kind: string;
+  active?: boolean;
+  eligibilityPartnerId?: string | null;
+  // Left out: kept. null: removed. Stored as a DRAFT whatever is sent.
+  copayRule?: { kind: CoPaymentRule['kind']; value: number; note?: string | null } | null;
+}) => {
   if (input.eligibilityPartnerId) await getPartner(input.eligibilityPartnerId, 'insurance_eligibility');
+  if (input.copayRule && input.copayRule.kind === 'patient_percent' && input.copayRule.value > 100) throw new ValidationError('A percentage is at most 100');
+  const rule = input.copayRule === undefined ? undefined : input.copayRule === null ? null : JSON.stringify({ kind: input.copayRule.kind, value: input.copayRule.value, status: 'draft', note: input.copayRule.note?.trim() || null });
   try {
     const [r] = input.insurerId
       ? await rows(sql`UPDATE insurers SET name = ${input.name.trim()}, kind = ${input.kind}, active = ${input.active ?? true},
-          eligibility_partner_id = ${input.eligibilityPartnerId ?? null}, updated_at = now() WHERE insurer_id = ${input.insurerId} RETURNING *`)
-      : await rows(sql`INSERT INTO insurers (name, kind, active, eligibility_partner_id) VALUES (${input.name.trim()}, ${input.kind}, ${input.active ?? true}, ${input.eligibilityPartnerId ?? null}) RETURNING *`);
+          eligibility_partner_id = ${input.eligibilityPartnerId ?? null}, ${rule === undefined ? sql`` : sql`copay_rule = ${rule}::jsonb,`} updated_at = now() WHERE insurer_id = ${input.insurerId} RETURNING *`)
+      : await rows(sql`INSERT INTO insurers (name, kind, active, eligibility_partner_id, copay_rule) VALUES (${input.name.trim()}, ${input.kind}, ${input.active ?? true}, ${input.eligibilityPartnerId ?? null}, ${rule ?? null}::jsonb) RETURNING *`);
     if (!r) throw new NotFoundError('Insurer');
     return (await listInsurers(true)).find((i) => i.insurerId === r.insurer_id)!;
   } catch (error) {
@@ -75,6 +89,10 @@ const presentCoverage = (r: Record<string, unknown>) => {
     policyNumber: (r.policy_number as string) ?? null,
     groupNumber: (r.group_number as string) ?? null,
     holder: r.holder as string,
+    // 0030: 'cbhi' when the insurer is Mutuelle de Santé, with its household head and coverage year.
+    scheme: (r.insurer_scheme as string) ?? null,
+    householdHeadName: (r.household_head_name as string) ?? null,
+    coverageYear: (r.coverage_year as string) ?? null,
     validFrom: day(r.valid_from),
     validTo: day(r.valid_to),
     status,
@@ -99,7 +117,7 @@ const presentCoverage = (r: Record<string, unknown>) => {
 export type Coverage = ReturnType<typeof presentCoverage>;
 
 const coverageSelect = sql`
-  SELECT c.*, i.name AS insurer_name, v.result AS v_result, v.source AS v_source, v.method AS v_method, v.checked_at AS v_checked_at,
+  SELECT c.*, i.name AS insurer_name, i.scheme AS insurer_scheme, v.result AS v_result, v.source AS v_source, v.method AS v_method, v.checked_at AS v_checked_at,
     v.covered_from AS v_covered_from, v.covered_to AS v_covered_to, v.reference AS v_reference, vp.name AS v_partner_name,
     nullif(trim(concat_ws(' ', up.first_name, up.last_name)), '') AS patient_name
   FROM insurance_coverages c
@@ -148,17 +166,35 @@ export interface CoverageInput {
   holder?: 'self' | 'family_member' | 'employer';
   validFrom?: string;
   validTo?: string;
+  /** Mutuelle de Santé (scheme cbhi): the head of the household the membership is under. */
+  householdHeadName?: string | null;
+  /** Mutuelle de Santé: the contribution year, "2026" or "2026/2027". */
+  coverageYear?: string | null;
 }
 
+const COVERAGE_YEAR = /^\d{4}(\/\d{4})?$/;
+
+/** Mutuelle needs the household head and the coverage year; other insurers ignore them. */
+const schemeFields = (scheme: string | null, householdHeadName: string | null | undefined, coverageYear: string | null | undefined) => {
+  if (scheme !== 'cbhi') return { householdHeadName: null, coverageYear: null };
+  const head = householdHeadName?.trim() ?? '';
+  const year = coverageYear?.trim() ?? '';
+  if (head.length < 2 || head.length > 200) throw new ValidationError('Enter the name of the household head on the Mutuelle card');
+  if (!COVERAGE_YEAR.test(year)) throw new ValidationError('Enter the Mutuelle coverage year, for example 2026 or 2026/2027');
+  if (year.length === 9 && Number(year.slice(5)) !== Number(year.slice(0, 4)) + 1) throw new ValidationError('A coverage year like 2026/2027 runs over two years in a row');
+  return { householdHeadName: head, coverageYear: year };
+};
+
 export const addCoverage = async (patientUserId: string, input: CoverageInput) => {
-  const [insurer] = await rows(sql`SELECT insurer_id FROM insurers WHERE insurer_id = ${input.insurerId} AND active`);
+  const [insurer] = await rows(sql`SELECT insurer_id, scheme FROM insurers WHERE insurer_id = ${input.insurerId} AND active`);
   if (!insurer) throw new ValidationError('Choose an insurer from the list');
   if (input.validFrom && input.validTo && input.validTo < input.validFrom) throw new ValidationError('The end date is before the start date');
+  const extra = schemeFields((insurer.scheme as string) ?? null, input.householdHeadName, input.coverageYear);
   try {
     const [r] = await rows(sql`
-      INSERT INTO insurance_coverages (patient_user_id, insurer_id, member_number, policy_number, group_number, holder, valid_from, valid_to)
+      INSERT INTO insurance_coverages (patient_user_id, insurer_id, member_number, policy_number, group_number, holder, valid_from, valid_to, household_head_name, coverage_year)
       VALUES (${patientUserId}, ${input.insurerId}, ${input.memberNumber.trim()}, ${input.policyNumber?.trim() || null}, ${input.groupNumber?.trim() || null},
-        ${input.holder ?? 'self'}, ${input.validFrom ?? null}, ${input.validTo ?? null})
+        ${input.holder ?? 'self'}, ${input.validFrom ?? null}, ${input.validTo ?? null}, ${extra.householdHeadName}, ${extra.coverageYear})
       RETURNING coverage_id`);
     return loadCoverage(String(r.coverage_id));
   } catch (error) {
@@ -182,14 +218,24 @@ export const updateCoverage = async (patientUserId: string, coverageId: string, 
     validTo: input.validTo !== undefined ? input.validTo : current.validTo,
   };
   if (next.validFrom && next.validTo && next.validTo < next.validFrom) throw new ValidationError('The end date is before the start date');
+  let scheme = current.scheme;
   if (input.insurerId) {
-    const [insurer] = await rows(sql`SELECT 1 FROM insurers WHERE insurer_id = ${input.insurerId} AND active`);
+    const [insurer] = await rows(sql`SELECT scheme FROM insurers WHERE insurer_id = ${input.insurerId} AND active`);
     if (!insurer) throw new ValidationError('Choose an insurer from the list');
+    scheme = (insurer.scheme as string) ?? null;
   }
-  const identityChanged = next.insurerId !== current.insurerId || next.memberNumber !== current.memberNumber || next.policyNumber !== current.policyNumber;
+  const extra = schemeFields(
+    scheme,
+    input.householdHeadName !== undefined ? input.householdHeadName : current.householdHeadName,
+    input.coverageYear !== undefined ? input.coverageYear : current.coverageYear,
+  );
+  // For Mutuelle, a new household head or year is a different membership: it needs a new check too.
+  const identityChanged = next.insurerId !== current.insurerId || next.memberNumber !== current.memberNumber || next.policyNumber !== current.policyNumber
+    || extra.householdHeadName !== current.householdHeadName || extra.coverageYear !== current.coverageYear;
   await rows(sql`
     UPDATE insurance_coverages SET insurer_id = ${next.insurerId}, member_number = ${next.memberNumber}, policy_number = ${next.policyNumber},
       group_number = ${next.groupNumber}, holder = ${next.holder}, valid_from = ${next.validFrom}, valid_to = ${next.validTo},
+      household_head_name = ${extra.householdHeadName}, coverage_year = ${extra.coverageYear},
       ${identityChanged ? sql`status = 'unverified', verification_id = NULL, verified_at = NULL,` : sql``} updated_at = now()
     WHERE coverage_id = ${coverageId}`);
   return loadCoverage(coverageId);

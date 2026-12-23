@@ -28,6 +28,10 @@ export const facilities = pgTable('facilities', {
   settlementAccountRef: varchar('settlement_account_ref', { length: 255 }),
   // FA02: public profile.
   address: varchar('address', { length: 500 }),
+  // 0030: below the district. Text until the NISR list of sectors, cells and villages is imported.
+  sector: varchar('sector', { length: 100 }),
+  cell: varchar('cell', { length: 100 }),
+  village: varchar('village', { length: 100 }),
   latitude: numeric('latitude', { precision: 9, scale: 6 }),
   longitude: numeric('longitude', { precision: 9, scale: 6 }),
   openingHours: jsonb('opening_hours').$type<OpeningHours>(),

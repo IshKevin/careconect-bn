@@ -21,6 +21,14 @@ export const invoices = pgTable('invoices', {
   invoiceStatus: invoiceStatusEnum('invoice_status').default('pending').notNull(),
   invoiceDate: date('invoice_date').defaultNow().notNull(),
   paidAt: timestamp('paid_at', { withTimezone: true }),
+  // 0030: the bill split between an insurer (for example Mutuelle de Santé) and the patient. When set,
+  // the patient pays patientShare through IsanoMed; otherwise the whole total.
+  insurerShare: decimal('insurer_share', { precision: 10, scale: 2 }),
+  patientShare: decimal('patient_share', { precision: 10, scale: 2 }),
+  costSplitCoverageId: uuid('cost_split_coverage_id'),
+  costSplitBy: uuid('cost_split_by'),
+  costSplitAt: timestamp('cost_split_at', { withTimezone: true }),
+  costSplitNote: varchar('cost_split_note', { length: 300 }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

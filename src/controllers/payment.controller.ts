@@ -4,6 +4,7 @@ import { logger } from '../config/logger';
 import {
   paymentService,
   initiatePaymentSchema,
+  mobileMoneyPaymentSchema,
   pesapalIpnSchema,
 } from '../services/payment.service';
 
@@ -94,5 +95,52 @@ export const pesapalWebhook = async (req: Request, res: Response) => {
   } catch (error) {
     logger.error('Pesapal IPN processing failed', error);
     return res.status(500).json({ status: '500', message: 'Processing failed; retry' });
+  }
+};
+
+/**
+ * GET /api/v1/payments/options
+ * Which ways to pay are configured right now (Pesapal checkout, MTN MoMo, Airtel Money, demo).
+ */
+export const paymentOptions = (req: Request, res: Response) => {
+  res.json({ success: true, data: paymentService.paymentOptions(), requestId: req.requestId });
+};
+
+/**
+ * POST /api/v1/payments/mobile-money
+ * Body: { invoiceId, operator: 'mtn_momo' | 'airtel_money', phoneNumber }. Sends a payment request to
+ * the payer's phone; the app then polls GET /payments/status/:referenceId.
+ */
+export const initiateMobileMoney = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const input = mobileMoneyPaymentSchema.parse(req.body);
+    const result = await paymentService.initiateMobileMoney(input, requesterOf(req));
+    res.status(201).json({
+      success: true,
+      data: result,
+      message: 'Approve the payment on your phone',
+      requestId: req.requestId,
+    });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ success: false, errors: transformZodErrors(error.errors), requestId: req.requestId });
+    }
+    next(error);
+  }
+};
+
+/**
+ * POST|PUT /api/v1/payments/webhook/mtn-momo and /webhook/airtel
+ * Public. The body only names the reference: the status is fetched from the operator before anything
+ * changes, and every callback is recorded. Replies 200 unless processing failed, so the operator
+ * retries only then; the background checks settle the payment either way.
+ */
+export const mobileMoneyWebhook = (operator: 'mtn_momo' | 'airtel_money') => async (req: Request, res: Response) => {
+  try {
+    const outcome = await paymentService.handleMobileMoneyCallback(operator, req.body, req.ip);
+    return res.status(200).json({ received: true, outcome });
+  } catch (error) {
+    logger.error(`${operator} callback processing failed`, error);
+    return res.status(500).json({ received: false });
   }
 };

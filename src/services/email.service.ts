@@ -281,6 +281,11 @@ export class EmailService {
    * that it arrived; delivery is confirmed later by the provider's webhook (providerMessageId).
    */
   async sendTemplateTracked(options: SendTemplateOptions): Promise<SendResult> {
+    // A patient who signed up with a phone number only has no email address (migration 0029).
+    if (!options.to) {
+      logger.info(`Email skipped (no email address on the account): ${options.template}`);
+      return { status: 'skipped', reason: 'no_email_address' };
+    }
     const result = await this.attempt(options);
     if (options.ledger !== false) {
       await recordDirectEmail({ to: options.to, template: options.template, status: result.status, reason: result.reason, providerMessageId: result.providerMessageId });

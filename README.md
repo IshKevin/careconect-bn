@@ -21,7 +21,8 @@ A professional, enterprise-grade healthcare management system backend built with
 - **Prescription Management**: E-prescribing, drug interactions, adherence tracking
 
 ### Payment & Billing
-- **PayPack Integration**: MTN MoMo and Airtel Money support
+- **Card checkout**: Pesapal (the patient's email or phone number goes to Pesapal; phone-only patients send no email)
+- **Mobile money**: direct MTN MoMo (Collections, Request to Pay) and Airtel Money (Rwanda collections). See "Mobile money settings" below.
 - **Invoice Management**: Automated billing, payment tracking, reconciliation
 - **Financial Analytics**: Revenue tracking, payment method performance
 - **Doctor Payouts**: Automated commission calculations and payouts
@@ -244,6 +245,30 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): domains, DNS records, environment 
 - **Phone Number Validation**: Rwanda phone number formats
 - **National ID Validation**: Rwanda National ID format
 - **Health Ministry Integration**: Regulatory compliance reporting
+
+### Mobile money settings
+
+A provider is offered only when its credentials are set; otherwise patients see it as "not available yet". Nothing is ever marked paid without the operator's status API confirming it (callbacks are only a hint; each one is checked and recorded in `payment_callbacks`). Amounts are whole Rwandan francs.
+
+| Setting | Meaning |
+| --- | --- |
+| `MTN_MOMO_BASE_URL` | Default `https://sandbox.momodeveloper.mtn.com`; production URL comes with the MTN contract |
+| `MTN_MOMO_TARGET_ENVIRONMENT` | `sandbox` or the production value MTN gives (for example `mtnrwanda`) |
+| `MTN_MOMO_SUBSCRIPTION_KEY`, `MTN_MOMO_API_USER`, `MTN_MOMO_API_KEY` | Collections product credentials |
+| `MTN_MOMO_CALLBACK_URL` | Public URL of `POST /api/payments/webhook/mtn-momo` (must be registered with MTN) |
+| `MTN_MOMO_CURRENCY` | `RWF` (the MTN sandbox accepts only `EUR`) |
+| `AIRTEL_MONEY_BASE_URL` | Default `https://openapiuat.airtel.africa` (UAT) |
+| `AIRTEL_MONEY_CLIENT_ID`, `AIRTEL_MONEY_CLIENT_SECRET` | Airtel Africa developer app credentials |
+| `AIRTEL_MONEY_COUNTRY`, `AIRTEL_MONEY_CURRENCY` | `RW`, `RWF`; the callback URL `POST /api/payments/webhook/airtel` is set in the Airtel portal |
+| `MOBILE_MONEY_EXPIRY_MINUTES` | How long an unapproved request stays pending (default 15) |
+
+### Rwandan addresses
+
+Districts come from one list of Rwanda's 5 provinces and 30 districts (`src/utils/rwanda-locations.ts`, the same list as isanomed-contracts `common.v1` `RwandaDistrictsByProvince`). Patient, facility, organization, pharmacy delivery and directory districts are checked against it. Sector, cell and village are free text for now: **import the official NISR administrative list later** and validate them the same way. Migration 0030 rewrote stored districts to the official spelling; values it could not match were kept and are listed at `GET /api/v1/admin/location-reviews`.
+
+### Mutuelle de Santé (CBHI)
+
+Mutuelle is an insurer with `scheme = cbhi` (seeded by migration 0030). Patients add their membership number, household head and coverage year; facility staff verify it by hand in the insurance verification queue (there is no public eligibility API; the partner-integration hook stays for later). Staff record the insurer share and patient share of a bill (`PUT /api/v1/claims/invoices/:invoiceId/cost-split`); the patient then pays only their share. Co-payment rules are DRAFT owner decisions: none is configured, and a draft rule on an insurer only pre-fills a suggestion.
 
 ## 🤝 Contributing
 

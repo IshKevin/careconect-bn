@@ -22,6 +22,16 @@ export const loginRateLimit = rateLimit({
   message: { success: false, error: { code: 'RATE_LIMITED', message: 'Too many failed sign-in attempts. Try again in 15 minutes.' } },
 });
 
+// Asking for an SMS sign-in code costs a text message: a tighter per-IP limit than other auth routes.
+// Per-number and per-IP limits are also counted in the database (phone-auth.service).
+export const phoneCodeRateLimit = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 10,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { success: false, error: { code: 'RATE_LIMITED', message: 'Too many codes asked for. Try again in 15 minutes.' } },
+});
+
 // Payment initiation, keyed by the signed-in user (falls back to IP).
 export const paymentRateLimit = rateLimit({
   windowMs: 15 * 60_000,
@@ -35,7 +45,8 @@ export const paymentRateLimit = rateLimit({
 // Section 15 (IN14): a ceiling on every API route, against scraping and runaway clients. Signed-in
 // callers are counted per access token (hashed; never stored), so people sharing one network are not
 // limited together; others per IP. Provider callbacks, health and metrics are not limited here.
-const EXEMPT = [/^\/health$/, /^\/metrics$/, /\/webhooks?\//];
+// USSD callbacks come from the provider's few addresses for every caller; they have their own checks.
+const EXEMPT = [/^\/health$/, /^\/metrics$/, /\/webhooks?\//, /\/ussd\/africastalking/];
 export const apiRateLimit = rateLimit({
   windowMs: 60_000,
   limit: () => config.apiRateLimitPerMinute,
