@@ -67,7 +67,9 @@ const startServer = async (): Promise<void> => {
     // Section 16.2: a contract that does not load stops the server here, not a request later.
     logger.info(`Event contracts loaded: ${assertEventContractsLoad()} types`);
     startReminderWorker(config.reminders.intervalMinutes);
-    startNotificationWorker(config.notifications.intervalSeconds);
+    // Section 14: with NOTIFICATIONS_DELIVERY=external, isanomed-notifications sends queued messages.
+    if (config.notifications.delivery === 'inline') startNotificationWorker(config.notifications.intervalSeconds);
+    else logger.info('Notification worker not started here: NOTIFICATIONS_DELIVERY=external (isanomed-notifications sends queued messages)');
     startEscalationWorker(config.emergency.escalationIntervalSeconds);
     startMonitorWorker(config.monitoring.intervalSeconds);
     startSecurityMonitor(config.securityMonitor.intervalSeconds);

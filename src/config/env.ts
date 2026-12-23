@@ -53,6 +53,11 @@ const envSchema = z.object({
   // Section 14: notification delivery. NOTIFY_INTERVAL_SECONDS=0 turns the retry worker off
   // (new messages are still sent straight away; only retries and push receipts wait for it).
   NOTIFY_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(15),
+  // Where queued messages are sent from: 'inline' (this API, the default) or 'external' (the
+  // isanomed-notifications service; this API then runs no notification worker and only wakes it).
+  NOTIFICATIONS_DELIVERY: z.enum(['inline', 'external']).default('inline'),
+  // How long a worker keeps the deliveries it picked before others may take them (it died).
+  NOTIFY_CLAIM_LEASE_SECONDS: z.coerce.number().int().min(5).max(3600).default(60),
   // SMS: 'none' sends nothing; 'log' (not in production) records a send without contacting anyone.
   SMS_PROVIDER: z.enum(['none', 'log', 'africastalking']).default('none'),
   AT_USERNAME: z.string().optional(),
@@ -232,6 +237,8 @@ export const config = {
   },
   notifications: {
     intervalSeconds: envVars.NOTIFY_INTERVAL_SECONDS,
+    delivery: envVars.NOTIFICATIONS_DELIVERY,
+    claimLeaseSeconds: envVars.NOTIFY_CLAIM_LEASE_SECONDS,
     sms: {
       provider: envVars.SMS_PROVIDER,
       username: envVars.AT_USERNAME,

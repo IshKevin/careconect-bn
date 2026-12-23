@@ -4,7 +4,7 @@ import * as bcrypt from 'bcrypt';
 import { and, eq, inArray, ne } from 'drizzle-orm';
 import { db } from '../config/database';
 import { config } from '../config/env';
-import { appointments, departments, labTests, pharmacyProducts, stockMovements, facilitySchedules, facilityServices, carePlans, carePlanVersions, consultations, doctorAvailability, doctors, facilities, facilityMemberships, invoices, organizations, patientMeasurements, patients, professionalCredentials, sponsorLinks, userProfiles, users } from '../db/schemas';
+import { appointments, departments, labTests, pharmacyProducts, stockMovements, facilitySchedules, facilityServices, carePlans, carePlanVersions, emergencyResponders, patientEmergencyContacts, patientPreferences, consultations, doctorAvailability, doctors, facilities, facilityMemberships, invoices, organizations, patientMeasurements, patients, professionalCredentials, sponsorLinks, userProfiles, users } from '../db/schemas';
 import { DEMO_ACCOUNTS, DEMO_PASSWORD } from './demo-accounts';
 
 // Demo accounts for showing the app: an admin, two doctors, a patient and a sponsor, with sample data
@@ -253,11 +253,22 @@ const kigaliDate = (daysFromToday: number): string =>
 const create = async (): Promise<void> => {
   const passwordHash = await bcrypt.hash(DEMO_PASSWORD, config.encryption.saltRounds);
 
-  await ensureUser(DEMO_ACCOUNTS.admin, 'admin', passwordHash);
+  const adminUserId = await ensureUser(DEMO_ACCOUNTS.admin, 'admin', passwordHash);
   const doctorUserId = await ensureUser(DEMO_ACCOUNTS.doctor, 'doctor', passwordHash);
   const doctorTwoUserId = await ensureUser(DEMO_ACCOUNTS.doctorTwo, 'doctor', passwordHash);
   const patientUserId = await ensureUser(DEMO_ACCOUNTS.patient, 'patient', passwordHash);
   const sponsorUserId = await ensureUser(DEMO_ACCOUNTS.sponsor, 'sponsor', passwordHash);
+
+  // Emergency demo: the admin is the tier-1 responder and the patient has one confirmed contact,
+  // so an SOS raised in a local run sends real alerts (to the demo mailbox, or the log).
+  await db.insert(emergencyResponders).values({ userId: adminUserId, tier: 1, addedBy: adminUserId }).onConflictDoNothing();
+  const [contact] = await db.select({ id: patientEmergencyContacts.contactId }).from(patientEmergencyContacts).where(eq(patientEmergencyContacts.patientUserId, patientUserId)).limit(1);
+  if (!contact) {
+    await db.insert(patientEmergencyContacts).values({
+      patientUserId, name: 'Demo Contact', phone: '+250780000999', email: 'contact@demo.isanomed.org',
+      relationship: 'Sibling', isPrimary: true, verificationStatus: 'verified', verifiedAt: new Date(),
+    });
+  }
 
   const facilityId = await ensureFacility();
   const doctorId = await ensureDoctor(doctorUserId, 'DEMO-MD-0001', 'General Practice', '5000.00', facilityId);
@@ -303,6 +314,9 @@ const create = async (): Promise<void> => {
   if (!patientRecord) {
     await db.insert(patients).values({ userId: patientUserId, medicalRecordNumber: `MRN-DEMO-${patientUserId.slice(0, 8)}` });
   }
+  // The demo patient allows their contact to be told in an emergency (a patient's own choice in real use).
+  const [demoPatient] = await db.select({ patientId: patients.patientId }).from(patients).where(eq(patients.userId, patientUserId)).limit(1);
+  await db.insert(patientPreferences).values({ patientId: demoPatient.patientId, notifyContactsInEmergency: true }).onConflictDoNothing();
 
   const [link] = await db
     .select({ linkId: sponsorLinks.linkId })

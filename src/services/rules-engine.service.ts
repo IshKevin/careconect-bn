@@ -4,12 +4,18 @@ import path from 'path';
 import { z } from 'zod';
 import { config } from '../config/env';
 import { logger } from '../config/logger';
-import { TRIAGE_LEVELS, type TriageLevel } from '../db/schemas/emergency';
+import { OPERATORS, evaluateRuleSet as evaluateWithEngine, type Condition, type Evaluation as EngineEvaluation, type Facts, type Profile, type RuleSet } from '../triage/engine';
 
 // EM01: deterministic, versioned clinical rules read from isanomed-clinical/rules/<kind>/<id>/<version>.json.
-// Must give the same results as the reference evaluator in isanomed-clinical/scripts/validate.py;
-// the shared test cases (isanomed-clinical/test-cases/<rule set id>/) run against this file in
-// emergency.test.ts. The AI service is never consulted here, so AI cannot lower a level (section 7.3).
+// The evaluation itself is the shared triage engine in ../triage/engine.ts, a copy of
+// isanomed-triage/generated/typescript/engine.ts (do not edit it here; see ../triage/README.md). The
+// app runs the same engine offline. This file loads and checks rule files and keeps the API the rest
+// of the backend uses. The shared test cases (isanomed-clinical/test-cases/<rule set id>/) run
+// against it in emergency.test.ts. The AI service is never consulted here, so AI cannot lower a
+// level (section 7.3).
+
+export { higher, holds, ruleSetApplies } from '../triage/engine';
+export type { Condition, Facts, Profile, RuleSet } from '../triage/engine';
 
 // Cast: with strictNullChecks off, Zod infers every key as optional.
 const condition: z.ZodType<Condition> = z.lazy((): z.ZodTypeAny =>
@@ -19,17 +25,15 @@ const condition: z.ZodType<Condition> = z.lazy((): z.ZodTypeAny =>
     z
       .object({
         fact: z.string().min(1),
-        op: z.enum(['=', '!=', '<', '<=', '>', '>=', 'in', 'includesAny']),
+        op: z.enum(OPERATORS),
         value: z.union([z.string(), z.number(), z.boolean(), z.array(z.union([z.string(), z.number()]))]),
       })
       .strict(),
   ]),
 ) as unknown as z.ZodType<Condition>;
-export type Condition =
-  | { all: Condition[] }
-  | { any: Condition[] }
-  | { fact: string; op: '=' | '!=' | '<' | '<=' | '>' | '>=' | 'in' | 'includesAny'; value: string | number | boolean | Array<string | number> };
 
+// Checks a rule file before the engine sees it. Unknown keys are dropped (appliesTo keeps only
+// ageBand and sex, the keys isanomed-clinical/scripts/validate.py allows).
 const ruleSetSchema = z.object({
   id: z.string(),
   version: z.string(),
@@ -47,59 +51,14 @@ const ruleSetSchema = z.object({
     )
     .min(1),
 });
-export type RuleSet = z.infer<typeof ruleSetSchema>;
-export type Facts = Record<string, string | number | boolean | string[] | null | undefined>;
 
-export interface Evaluation {
+export interface Evaluation extends Omit<EngineEvaluation, 'ruleSet'> {
   /** 'kind/id@version', or null when no rule set could be used. */
   ruleSet: string | null;
-  applies: boolean;
-  level: TriageLevel;
-  matched: Array<{ id: string; level: TriageLevel; advice: string }>;
 }
 
-const rank = (level: TriageLevel) => TRIAGE_LEVELS.indexOf(level);
-export const higher = (a: TriageLevel, b: TriageLevel): TriageLevel => (rank(b) > rank(a) ? b : a);
-
-export const holds = (cond: Condition, facts: Facts): boolean => {
-  if ('all' in cond) return cond.all.every((c) => holds(c, facts));
-  if ('any' in cond) return cond.any.some((c) => holds(c, facts));
-  const actual = facts[cond.fact];
-  if (actual === undefined || actual === null) return false; // a missing fact never matches
-  const value = cond.value;
-  const numeric = typeof actual === 'number';
-  switch (cond.op) {
-    case '=':
-      return actual === value;
-    case '!=':
-      return actual !== value;
-    case '<':
-      return numeric && typeof value === 'number' && actual < value;
-    case '<=':
-      return numeric && typeof value === 'number' && actual <= value;
-    case '>':
-      return numeric && typeof value === 'number' && actual > value;
-    case '>=':
-      return numeric && typeof value === 'number' && actual >= value;
-    case 'in':
-      return Array.isArray(value) && (value as Array<string | number>).includes(actual as string | number);
-    case 'includesAny':
-      return Array.isArray(actual) && Array.isArray(value) && value.some((v) => (actual as Array<string | number>).includes(v));
-  }
-};
-
-export const ruleSetApplies = (ruleSet: RuleSet, profile: { ageBand?: string; sex?: string }) =>
-  Object.entries(ruleSet.appliesTo ?? {}).every(([key, values]) => (values as string[]).includes((profile as Record<string, string>)[key] ?? 'unknown'));
-
-export const evaluateRuleSet = (ruleSet: RuleSet, facts: Facts, profile: { ageBand?: string; sex?: string } = {}, language = 'en'): Evaluation => {
-  const ref = `${ruleSet.kind}/${ruleSet.id}@${ruleSet.version}`;
-  if (!ruleSetApplies(ruleSet, profile)) return { ruleSet: ref, applies: false, level: 'information', matched: [] };
-  const matched = ruleSet.rules
-    .filter((r) => holds(r.when, facts))
-    .map((r) => ({ id: r.id, level: r.level as TriageLevel, advice: (language === 'rw' && r.advice.rw) || r.advice.en }));
-  const level = matched.reduce<TriageLevel>((acc, r) => higher(acc, r.level), 'information');
-  return { ruleSet: ref, applies: true, level, matched };
-};
+export const evaluateRuleSet = (ruleSet: RuleSet, facts: Facts, profile: Profile = {}, language = 'en'): Evaluation =>
+  evaluateWithEngine(ruleSet, facts, profile, language);
 
 const cache = new Map<string, RuleSet>();
 
@@ -115,7 +74,7 @@ export const loadRuleSet = (ref: string, opts: { allowDraft?: boolean } = {}): R
     const [, kind, id, version] = match;
     const file = path.join(path.resolve(process.cwd(), config.clinicalContent.dir), 'rules', kind, id, `${version}.json`);
     try {
-      const parsed = ruleSetSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8')));
+      const parsed = ruleSetSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8'))) as RuleSet;
       if (parsed.id !== id || parsed.version !== version || parsed.kind !== kind) throw new Error('id, kind or version does not match the file name');
       ruleSet = parsed;
       cache.set(ref, ruleSet);

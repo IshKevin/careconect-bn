@@ -1,9 +1,9 @@
 # Continuous integration (project plan section 15, IN02). Overview and the list of checks that
 # branch protection requires: isanomed-infra/ci-cd/README.md and ci-cd/branch-protection.md.
 #
-# Sibling repositories: the tests read isanomed-contracts and isanomed-clinical from folders next to
-# this one, as on a developer machine. If those repositories are private, add a fine-grained token with
-# read access to them as the secret SIBLING_REPOS_TOKEN.
+# Sibling repositories: the tests read isanomed-contracts, isanomed-clinical and isanomed-triage from
+# folders next to this one, as on a developer machine. If those repositories are private, add a
+# fine-grained token with read access to them as the secret SIBLING_REPOS_TOKEN.
 name: CI
 
 on:
@@ -105,6 +105,14 @@ jobs:
           path: isanomed-clinical
           token: ${{ secrets.SIBLING_REPOS_TOKEN || github.token }}
           persist-credentials: false
+      # The triage engine drift test (src/tests/triage-engine.test.ts) compares src/triage with isanomed-triage.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/isanomed-triage
+          ref: main
+          path: isanomed-triage
+          token: ${{ secrets.SIBLING_REPOS_TOKEN || github.token }}
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -112,11 +120,12 @@ jobs:
           cache-dependency-path: careconect-bn/package-lock.json
       - run: npm ci --no-audit --no-fund
       # The shared-content tests skip when a sibling is missing; fail instead, so a broken checkout is noticed.
-      - run: test -d ../isanomed-contracts/schemas && test -d ../isanomed-clinical/rules
+      - run: test -d ../isanomed-contracts/schemas && test -d ../isanomed-clinical/rules && test -f ../isanomed-triage/generated/typescript/engine.ts
       # Unit tests need no database (src/tests/setup.ts sets placeholder settings).
       - run: npx jest --ci
         env:
           CONTRACTS_REPO_DIR: ${{ github.workspace }}/isanomed-contracts
+          TRIAGE_REPO_DIR: ${{ github.workspace }}/isanomed-triage
           CLINICAL_CONTENT_DIR: ../isanomed-clinical
 
   migrations:

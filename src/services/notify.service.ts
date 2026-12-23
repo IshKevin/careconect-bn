@@ -31,12 +31,29 @@ import { webLink } from './site-url';
 // message is never sent twice. A delivery interrupted mid-send is marked failed, not re-sent:
 // re-sending an SMS that may already have arrived is an operator's decision (NT02, NT07).
 //
+// Where sending happens (NOTIFICATIONS_DELIVERY): 'inline' (default) sends from this process and
+// runs the worker here; 'external' leaves queued deliveries to isanomed-notifications, which runs
+// this same file (vendored) as its worker, and only wakes it. Sends whose caller waits for the
+// result (sendNow, an admin's retry) always happen here. Several workers may run at once, in any
+// mix of processes, without sending anything twice (IN12):
+//   1. claimDue() leases a batch: FOR UPDATE SKIP LOCKED picks rows no other worker is picking, and
+//      moves their next_attempt_at forward by the lease, so nobody else sees them as due. A worker
+//      that dies holding a lease has sent nothing; the rows become due again when it runs out.
+//   2. processDelivery() moves one row from queued to sending only if it still holds that lease
+//      (or, without a lease, if the row is due). Only then is the provider called.
+//   3. A row left in 'sending' (the worker died during the provider call) is marked failed after
+//      SENDING_STALE_MINUTES and escalated if urgent, never sent again automatically.
+//
 // Urgent deliveries that fail for good are escalated to admins and to service monitoring (NT06).
 // Content and full addresses are dropped once a delivery is final; failed ones keep them until an
 // operator retries or acknowledges them.
 
 const RETRY_GAPS_SECONDS = [30, 120, 600];
 const SENDING_STALE_MINUTES = 5;
+const CLAIM_BATCH = 20;
+const CLAIM_BATCHES_PER_RUN = 5;
+/** isanomed-notifications listens on this channel to start a run as soon as something is queued. */
+export const WAKE_CHANNEL = 'notification_deliveries_queued';
 const PUSH_RECEIPT_DELAY_MINUTES = 15;
 const PHONE_CODE_MINUTES = 10;
 const PHONE_CODES_PER_HOUR = 5;
@@ -44,6 +61,9 @@ const PHONE_CODE_TRIES = 5;
 
 const rows = async <T = Record<string, unknown>>(query: SQL): Promise<T[]> => (await db.execute(query)) as unknown as T[];
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
+
+const NO_ESCALATION = Object.values(TEMPLATES).filter((t) => t.noEscalation).map((t) => t.name);
+const notEscalated = NO_ESCALATION.length ? sql`template NOT IN (${sql.join(NO_ESCALATION.map((n) => sql`${n}`), sql`, `)})` : sql`true`;
 
 const template = (name: string): NotificationTemplate => {
   const t = TEMPLATES[name];
@@ -288,7 +308,19 @@ export const notifyAddress = async (input: {
 
 // ------------------------------------------------------------------ sending
 
+let wakePending = false;
 const kick = (deliveryId: string) => {
+  if (config.notifications.delivery === 'external') {
+    // One wake-up per tick, however many deliveries were queued in it. If it is lost, the
+    // service's own interval picks the delivery up.
+    if (wakePending) return;
+    wakePending = true;
+    setImmediate(() => {
+      wakePending = false;
+      rows(sql`SELECT pg_notify(${WAKE_CHANNEL}, '')`).catch((error: unknown) => logger.warn('Notification service could not be woken', { error: (error as Error).message }));
+    });
+    return;
+  }
   setImmediate(() => {
     processDelivery(deliveryId).catch((error: unknown) => logger.error('Delivery failed to process', { deliveryId, error: (error as Error).message }));
   });
@@ -315,11 +347,43 @@ const send = async (d: Record<string, unknown>): Promise<Outcome> => {
   return sendPush(to, { title: String(payload.title), body: String(payload.body), data: (payload.data as Record<string, string>) ?? {}, urgent: d.urgency === 'urgent' });
 };
 
-/** Sends one delivery if it is queued and due. Safe to call more than once: only one caller claims it. */
-export const processDelivery = async (deliveryId: string) => {
+/** A lease on a queued delivery: its next_attempt_at as whole epoch milliseconds (see claimDue). */
+export interface ClaimedDelivery {
+  deliveryId: string;
+  lease: number;
+}
+
+const leaseMs = sql`(extract(epoch FROM next_attempt_at) * 1000)::bigint`;
+
+/**
+ * Leases up to `limit` due deliveries for this worker, urgent first. Rows another worker is leasing
+ * at the same moment are skipped, not waited for.
+ */
+export const claimDue = async (limit: number, leaseSeconds: number = config.notifications.claimLeaseSeconds): Promise<ClaimedDelivery[]> => {
+  const claimed = await rows<{ delivery_id: string; lease: number; urgency: string; due_at: string }>(sql`
+    UPDATE notification_deliveries d SET next_attempt_at = date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => ${leaseSeconds})
+    FROM (
+      SELECT delivery_id, next_attempt_at FROM notification_deliveries
+      WHERE status = 'queued' AND next_attempt_at <= now()
+      ORDER BY urgency DESC, next_attempt_at LIMIT ${limit}
+      FOR UPDATE SKIP LOCKED
+    ) due
+    WHERE d.delivery_id = due.delivery_id
+    RETURNING d.delivery_id, (extract(epoch FROM d.next_attempt_at) * 1000)::bigint AS lease, d.urgency, due.next_attempt_at AS due_at`);
+  return claimed
+    .sort((a, b) => (a.urgency === b.urgency ? new Date(a.due_at).getTime() - new Date(b.due_at).getTime() : a.urgency === 'urgent' ? -1 : 1))
+    .map((c) => ({ deliveryId: c.delivery_id, lease: Number(c.lease) }));
+};
+
+/**
+ * Sends one delivery if it is queued and due (or, with a lease from claimDue, if this worker still
+ * holds it). Safe to call more than once and from several processes: only one caller claims it.
+ */
+export const processDelivery = async (deliveryId: string, lease?: number) => {
+  const claimable = lease === undefined ? sql`next_attempt_at <= now()` : sql`${leaseMs} = ${lease}::bigint`;
   const [d] = await rows(sql`
     UPDATE notification_deliveries SET status = 'sending', attempts = attempts + 1, updated_at = now()
-    WHERE delivery_id = ${deliveryId} AND status = 'queued' AND next_attempt_at <= now() RETURNING *`);
+    WHERE delivery_id = ${deliveryId} AND status = 'queued' AND ${claimable} RETURNING *`);
   if (!d) return null;
   let outcome: Outcome;
   try {
@@ -458,21 +522,34 @@ const checkPushReceipts = async () => {
 
 /** One pass: interrupted sends, due retries, push receipts, escalation of direct-email failures. */
 export const runDispatcher = async () => {
-  const interrupted = await rows<{ delivery_id: string }>(sql`
-    SELECT delivery_id FROM notification_deliveries WHERE status = 'sending' AND updated_at < now() - make_interval(mins => ${SENDING_STALE_MINUTES})`);
-  for (const i of interrupted) await markFailed(i.delivery_id, 'interrupted_while_sending: may or may not have been sent; check before retrying');
-  const due = await rows<{ delivery_id: string }>(sql`
-    SELECT delivery_id FROM notification_deliveries WHERE status = 'queued' AND next_attempt_at <= now() ORDER BY urgency DESC, next_attempt_at LIMIT 100`);
+  // Checked and changed in one statement, so a send that finishes meanwhile is not marked failed.
+  const interrupted = await rows(sql`
+    UPDATE notification_deliveries SET status = 'failed', detail = 'interrupted_while_sending: may or may not have been sent; check before retrying',
+      failed_at = now(), updated_at = now()
+    WHERE status = 'sending' AND updated_at < now() - make_interval(mins => ${SENDING_STALE_MINUTES}) RETURNING *`);
+  for (const i of interrupted) await escalate(i);
   let processed = 0;
-  for (const d of due) if (await processDelivery(d.delivery_id)) processed++;
+  const outcomes: Record<string, number> = {};
+  for (let batch = 0; batch < CLAIM_BATCHES_PER_RUN; batch++) {
+    const claimed = await claimDue(CLAIM_BATCH);
+    for (const c of claimed) {
+      const outcome = await processDelivery(c.deliveryId, c.lease);
+      if (!outcome) continue; // the lease ran out and another worker took it
+      processed++;
+      outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+    }
+    if (claimed.length < CLAIM_BATCH) break;
+  }
   const receipts = await checkPushReceipts().catch((error: unknown) => {
     logger.warn('Push receipts could not be read', { error: (error as Error).message });
     return 0;
   });
   // Emails sent directly by older code fail through the provider's webhook; escalate those too.
-  const unescalated = await rows(sql`SELECT * FROM notification_deliveries WHERE status = 'failed' AND urgency = 'urgent' AND escalated_at IS NULL AND resolved_at IS NULL LIMIT 50`);
+  // Templates that are never escalated are left out, or 50 of them would hide every other failure.
+  const unescalated = await rows(sql`SELECT * FROM notification_deliveries WHERE status = 'failed' AND urgency = 'urgent' AND escalated_at IS NULL AND resolved_at IS NULL
+    AND ${notEscalated} LIMIT 50`);
   for (const f of unescalated) await escalate(f);
-  return { interrupted: interrupted.length, processed, receipts, escalated: unescalated.length };
+  return { interrupted: interrupted.length, processed, outcomes, receipts, escalated: unescalated.length };
 };
 
 let timer: NodeJS.Timeout | null = null;
