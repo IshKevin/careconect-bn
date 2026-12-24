@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { db } from '../config/database';
 import { config } from '../config/env';
 import { logger } from '../config/logger';
+import { recordExport } from '../services/data-collection.service';
 
 // Section 12 (DP01, DP02): the data platform reads the minimized analytics events here, in order,
 // with a cursor. Only the data platform's token is accepted; no user token works. The events
@@ -58,6 +59,9 @@ router.get('/events', requireDataPlatform, async (req, res, next) => {
       seq: string; event_id: string; entity: string; entity_id: string; op: string; occurred_at: Date | string; payload: unknown;
     }[];
     const [oldest] = (await db.execute(sql`SELECT coalesce(min(seq), 0)::text AS seq FROM analytics_events`)) as unknown as { seq: string }[];
+    const nextCursor = rows.length ? Number(rows[rows.length - 1].seq) : after;
+    // The admin "Data collection" page shows how far the platform got. Never fails the export.
+    await recordExport(nextCursor, rows.length).catch((error) => logger.error('Analytics export progress not recorded', { error: error instanceof Error ? error.message : String(error) }));
     void prune().catch((error) => logger.error('Analytics outbox prune failed', { error: error instanceof Error ? error.message : String(error) }));
     res.json({
       success: true,
@@ -71,7 +75,7 @@ router.get('/events', requireDataPlatform, async (req, res, next) => {
           occurredAt: new Date(r.occurred_at).toISOString(),
           payload: r.payload,
         })),
-        nextCursor: rows.length ? Number(rows[rows.length - 1].seq) : after,
+        nextCursor,
         // Lets the platform notice that events it has not read yet were already removed here.
         oldestAvailable: Number(oldest?.seq ?? 0),
         retentionDays: config.analytics.outboxRetentionDays,

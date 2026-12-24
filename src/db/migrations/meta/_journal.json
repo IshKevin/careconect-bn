@@ -218,6 +218,13 @@
       "when": 1799500000000,
       "tag": "0030_rwanda_payments_mutuelle_locations",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1799600000000,
+      "tag": "0031_analytics_export_state",
+      "breakpoints": true
     }
   ]
 }

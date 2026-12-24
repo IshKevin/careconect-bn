@@ -636,7 +636,60 @@ export const aiUsageSummary = async (days = 7) => {
     .from(intakeSessions)
     .where(gte(intakeSessions.createdAt, since))
     .groupBy(intakeSessions.status, intakeSessions.mode);
-  return { days, configured: !!config.ai.serviceUrl, byCapability, errors, intakes };
+  return { days, configured: !!config.ai.serviceUrl, byCapability, errors, intakes, ...(await aiUsageExtras(days)) };
+};
+
+/**
+ * Redesign dashboards: runs per day (UTC calendar days, today and the days - 1 before it, zeros
+ * included), patients' current ai_assistance consent, and clinicians' feedback on AI results in
+ * the window (the real action names: approved, edited, rejected). Counts only.
+ */
+export const aiUsageExtras = async (days = 7) => {
+  type Row = Record<string, unknown>;
+  const run = async (query: ReturnType<typeof sql>) => (await db.execute(query)) as unknown as Row[];
+  const n = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
+  const since = new Date(Date.now() - days * 24 * 3600_000);
+
+  const perDay = await run(sql`
+    SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
+      count(r.run_id)::int AS runs,
+      count(r.run_id) FILTER (WHERE r.status = 'failed')::int AS failed,
+      round(avg(r.latency_ms))::int AS avg_latency_ms
+    FROM generate_series((now() AT TIME ZONE 'UTC')::date - ${days - 1}::int, (now() AT TIME ZONE 'UTC')::date, interval '1 day') AS d(day)
+    LEFT JOIN ai_runs r ON (r.created_at AT TIME ZONE 'UTC')::date = d.day::date
+    GROUP BY d.day ORDER BY d.day`);
+
+  // A patient's current choice is their newest consent row for the purpose; "never" = no row.
+  const [consent] = await run(sql`
+    WITH latest AS (
+      SELECT DISTINCT ON (patient_user_id) patient_user_id, status
+      FROM patient_consents WHERE purpose = 'ai_assistance'
+      ORDER BY patient_user_id, recorded_at DESC
+    )
+    SELECT
+      count(*) FILTER (WHERE l.status = 'granted')::int AS granted,
+      count(*) FILTER (WHERE l.status = 'withdrawn')::int AS withdrawn,
+      count(*) FILTER (WHERE l.status IS NULL)::int AS never
+    FROM users u LEFT JOIN latest l ON l.patient_user_id = u.user_id
+    WHERE u.user_type = 'patient'`);
+
+  const [feedback] = await run(sql`
+    SELECT
+      count(*) FILTER (WHERE action = 'approved')::int AS approved,
+      count(*) FILTER (WHERE action = 'edited')::int AS edited,
+      count(*) FILTER (WHERE action = 'rejected')::int AS rejected
+    FROM ai_feedback WHERE created_at >= ${since.toISOString()}::timestamptz`);
+
+  return {
+    perDay: perDay.map((r) => ({
+      day: String(r.day),
+      runs: n(r.runs),
+      failed: n(r.failed),
+      avgLatencyMs: r.avg_latency_ms === null || r.avg_latency_ms === undefined ? null : Number(r.avg_latency_ms),
+    })),
+    consent: { granted: n(consent?.granted), withdrawn: n(consent?.withdrawn), never: n(consent?.never) },
+    feedback: { approved: n(feedback?.approved), edited: n(feedback?.edited), rejected: n(feedback?.rejected) },
+  };
 };
 
 // Exported for tests.

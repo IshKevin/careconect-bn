@@ -38,6 +38,7 @@ import { createUssdRouter } from './ussd.router';
 import { ussdDeps } from '../services/ussd/data';
 import { clinicalSupportRouter, contentAdminRouter, patientSupportRouter } from './patient-support.router';
 import { clinicalSignalsRouter, documentSignalsRouter, patientSignalsRouter } from './health-signals.router';
+import { dataCollectionAdminRouter, myDataRouter } from './data-insights.router';
 
 const router = Router();
 
@@ -51,6 +52,8 @@ router.use(`/api/${config.apiVersion}/admin`, contentAdminRouter);
 router.use(`/api/${config.apiVersion}/patient`, patientSignalsRouter);
 router.use(`/api/${config.apiVersion}/clinical`, clinicalSignalsRouter);
 router.use(`/api/${config.apiVersion}`, documentSignalsRouter);
+router.use(`/api/${config.apiVersion}/patient`, myDataRouter);
+router.use(`/api/${config.apiVersion}/admin`, dataCollectionAdminRouter);
 router.use(`/api/${config.apiVersion}/patient`, patientRouter);
 router.use(`/api/${config.apiVersion}/patient`, patientHealthRouter);
 router.use(`/api/${config.apiVersion}/patient`, intakeRouter);
