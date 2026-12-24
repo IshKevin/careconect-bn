@@ -132,7 +132,7 @@ describe('resolveLocationReview', () => {
   it('clears an organization’s district only while it still holds the old value', async () => {
     mockResults.push([review({ table_name: 'organizations', row_id: ORG })], [], [{ resolved_at: 'now' }]);
     const result = await resolveLocationReview(REVIEW, { action: 'remove' });
-    expect(mockQueries[1].text).toMatch(/^UPDATE organizations SET district = \? .* AND district = \?/);
+    expect(mockQueries[1].text).toMatch(/^UPDATE organizations SET district = \?,.* AND district = \?/);
     expect(mockQueries[1].params).toEqual([null, ORG, 'Kigali town']);
     // Someone already changed it: nothing changed, the review is still closed.
     expect(result).toMatchObject({ changed: false, newValue: null });

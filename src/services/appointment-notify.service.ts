@@ -52,7 +52,8 @@ export const notifyAppointmentChange = async (
     await notify({
       userId: row.patientUserId,
       template,
-      data: { doctorName: row.doctorName, date: formatDate(row.scheduledDate), time: formatTime(row.scheduledTime) },
+      // day: the ISO date, written out in the patient's language when the message is rendered.
+      data: { doctorName: row.doctorName, date: formatDate(row.scheduledDate), day: row.scheduledDate, time: formatTime(row.scheduledTime) },
       link: '/patient/appointments',
       // The same change is never sent twice (for example after a retried request).
       dedupeKey: `${template}:${appointmentId}:${row.scheduledDate}:${row.scheduledTime}`,
@@ -119,7 +120,7 @@ export const sendDueReminders = async (now = new Date()) => {
       await notify({
         userId: row.patientUserId,
         template: 'appointment-reminder',
-        data: { date: formatDate(row.scheduledDate), time: formatTime(row.scheduledTime) },
+        data: { date: formatDate(row.scheduledDate), day: row.scheduledDate, time: formatTime(row.scheduledTime) },
         link: '/patient/appointments',
         dedupeKey: `appointment-reminder:${row.appointmentId}:${row.scheduledDate}:${row.scheduledTime}`,
       });

@@ -75,8 +75,8 @@ const updatePreferencesSchema = z.object({
   preferredCommunicationMethod: z.enum(['email', 'sms', 'phone', 'app_notification']).optional(),
   appointmentReminderTiming: z.number().int().min(1).max(168).optional(), // hours before, 1 hour to 1 week
   appointmentReminders: z.boolean().optional(),
-  // Kinyarwanda can be chosen now; screens switch once approved translations exist (PA11).
-  language: z.enum(['en', 'rw']).optional(),
+  // Kinyarwanda, French or English (PA11). Messages and screens use it; untranslated text falls back to English.
+  language: z.enum(['en', 'rw', 'fr']).optional(),
   textSize: z.enum(['normal', 'large', 'larger']).optional(),
   notifyContactsInEmergency: z.boolean().optional(),
 });

@@ -101,10 +101,11 @@ describe('templates and languages (NT05)', () => {
     }
   });
 
-  it('falls back to English for a language that is not released, and says so', () => {
+  it('falls back to English for a language that is not released while drafts are not allowed, and says so', () => {
     const t = TEMPLATES['appointment-reminder'];
-    expect(textsFor(t, 'en')).toMatchObject({ language: 'en', fallback: false });
-    expect(textsFor(t, 'rw')).toMatchObject({ language: 'en', fallback: true });
+    expect(textsFor(t, 'en', false)).toMatchObject({ language: 'en', fallback: false });
+    expect(textsFor(t, 'rw', false)).toMatchObject({ language: 'en', fallback: true });
+    expect(textsFor(t, 'fr', false)).toMatchObject({ language: 'en', fallback: true });
   });
 });
 

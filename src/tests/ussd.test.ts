@@ -103,7 +103,7 @@ describe('USSD menus', () => {
     const s = w.session();
     expect(await s.send()).toContain('1 English');
     const main = await s.send('2');
-    expect(main).toMatch(/^CON IsanoMed\n1 Emergency/);
+    expect(main).toMatch(/^CON IsanoMed\n1 Ubutabazi bwihuse/);
     expect(w.state.language).toBe('rw');
   });
 
@@ -226,7 +226,7 @@ describe('USSD menus', () => {
     const s = w.session();
     await s.send();
     expect(await s.send('5')).toContain('3 Français');
-    expect(await s.send('3')).toContain('Language saved.');
+    expect(await s.send('3')).toContain('Langue enregistrée.');
     expect(w.state.language).toBe('fr');
   });
 
@@ -264,7 +264,7 @@ describe('USSD menus', () => {
     expect(label.startsWith('28 Dec 09:30')).toBe(true);
   });
 
-  it('Kinyarwanda and French are marked DRAFT until translated', () => {
+  it('Kinyarwanda and French are DRAFT translations until a native speaker has reviewed them', () => {
     expect(USSD_TEXTS.en.draft).toBe(false);
     expect(USSD_TEXTS.rw.draft).toBe(true);
     expect(USSD_TEXTS.fr.draft).toBe(true);
@@ -317,5 +317,20 @@ describe('USSD callback', () => {
     Object.assign(config.ussd, { enabled: true, webhookToken: TOKEN, allowedIps: [] });
     const res = await request(app).post(`/api/v1/ussd/africastalking/${TOKEN}`).type('form').send({ phoneNumber: PHONE });
     expect(res.status).toBe(400);
+  });
+});
+
+describe('USSD translations', () => {
+  it('Kinyarwanda and French are written (not copies of English) with the same placeholders', () => {
+    const fields = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+    for (const lang of ['rw', 'fr'] as const) {
+      for (const [key, en] of Object.entries(USSD_TEXTS.en)) {
+        const tr = (USSD_TEXTS[lang] as unknown as Record<string, unknown>)[key];
+        if (typeof en !== 'string' || typeof tr !== 'string') continue;
+        expect({ lang, key, fields: fields(tr) }).toEqual({ lang, key, fields: fields(en) });
+        if (key !== 'chooseLanguage') expect({ lang, key, same: tr === en }).toEqual({ lang, key, same: false });
+      }
+      expect(USSD_TEXTS[lang].months).toHaveLength(12);
+    }
   });
 });

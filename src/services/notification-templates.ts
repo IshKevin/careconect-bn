@@ -14,18 +14,27 @@ import type { EmailTemplateName } from './email.service';
 // diagnosis, symptom, medicine, test name, result, doctor specialty or facility name ever goes on
 // a public surface.
 //
-// Languages: a template is sent in the person's language only when that language's text is
-// approved. RELEASED_LANGUAGES lists the languages every template must have; the tests fail if a
-// released language is missing anywhere. Kinyarwanda is added to it once translators have
-// approved every template (DRAFT: needs translation and approval).
+// Languages: English, Kinyarwanda and French; the person's saved language preference picks one.
+// RELEASED_LANGUAGES are approved and always used. DRAFT_LANGUAGES (Kinyarwanda and French, written by
+// developers, AI-assisted) are used only while drafts are allowed: ALLOW_DRAFT_TRANSLATIONS=true, or by
+// default outside production. Otherwise the message goes in English. A language moves from DRAFT_LANGUAGES
+// to RELEASED_LANGUAGES once a native speaker has reviewed every template. The tests fail if any template
+// lacks a language or a translation uses other fields than English.
 
 export type NotificationCategory = 'security' | 'emergency' | 'appointments' | 'reminders' | 'messages' | 'care' | 'billing' | 'operations' | 'support';
 export type Channel = 'email' | 'sms' | 'push';
-export type Language = 'en' | 'rw';
+export type Language = 'en' | 'rw' | 'fr';
+export const LANGUAGES: Language[] = ['en', 'rw', 'fr'];
 
 export const CATEGORIES: NotificationCategory[] = ['security', 'emergency', 'appointments', 'reminders', 'messages', 'care', 'billing', 'operations', 'support'];
 export const CHANNELS: Channel[] = ['email', 'sms', 'push'];
 export const RELEASED_LANGUAGES: Language[] = ['en'];
+/** DRAFT translation written by developers (AI-assisted). Must be reviewed by a native speaker before release. */
+export const DRAFT_LANGUAGES: Language[] = ['rw', 'fr'];
+
+/** Draft translations are sent when ALLOW_DRAFT_TRANSLATIONS=true, and by default outside production. */
+export const draftTranslationsAllowed = (env: Record<string, string | undefined> = process.env) =>
+  env.ALLOW_DRAFT_TRANSLATIONS ? env.ALLOW_DRAFT_TRANSLATIONS === 'true' : env.NODE_ENV !== 'production';
 
 /**
  * DRAFT channel policy, for the product owner and DPO to approve.
@@ -271,14 +280,225 @@ const list: NotificationTemplate[] = [
   },
 ];
 
+
+// ------------------------------------------------------------------ Kinyarwanda and French
+// DRAFT translation written by developers (AI-assisted). Must be reviewed by a native speaker before release.
+// Same {fields} as English (tested). SMS texts use only plain GSM characters (straight apostrophes, no
+// circumflex), so a message keeps the 160-character parts of English; toSmsText() enforces it.
+const PUSH_GENERIC_RW = { title: 'IsanoMed', body: 'Ufite amakuru mashya. Fungura porogaramu uyarebe.' };
+const PUSH_GENERIC_FR = { title: 'IsanoMed', body: 'Vous avez une nouvelle information. Ouvrez l’application pour la voir.' };
+
+const TRANSLATIONS: Record<string, { rw: Texts; fr: Texts }> = {
+  'appointment-confirmed': {
+    rw: {
+      inApp: { title: 'Gahunda yemejwe', body: 'Gahunda yawe na {doctorName} ni {date}, saa {time}.' },
+      push: { title: 'IsanoMed', body: 'Gahunda yawe yo {date}, saa {time} yemejwe.' },
+      sms: 'IsanoMed: gahunda yawe yo {date}, saa {time} yemejwe. Ibisobanuro biri muri porogaramu.',
+    },
+    fr: {
+      inApp: { title: 'Rendez-vous confirmé', body: 'Votre rendez-vous avec {doctorName} est le {date} à {time}.' },
+      push: { title: 'IsanoMed', body: 'Votre rendez-vous du {date} à {time} est confirmé.' },
+      sms: "IsanoMed : votre rendez-vous du {date} à {time} est confirmé. Les détails sont dans l'application.",
+    },
+  },
+  'appointment-rescheduled': {
+    rw: {
+      inApp: { title: 'Gahunda yimuwe', body: 'Gahunda yawe na {doctorName} ubu ni {date}, saa {time}.' },
+      push: { title: 'IsanoMed', body: 'Gahunda yawe yimuriwe {date}, saa {time}.' },
+      sms: 'IsanoMed: gahunda yawe yimuriwe {date}, saa {time}. Ibisobanuro biri muri porogaramu.',
+    },
+    fr: {
+      inApp: { title: 'Rendez-vous déplacé', body: 'Votre rendez-vous avec {doctorName} est maintenant le {date} à {time}.' },
+      push: { title: 'IsanoMed', body: 'Votre rendez-vous est déplacé au {date} à {time}.' },
+      sms: "IsanoMed : votre rendez-vous est déplacé au {date} à {time}. Les détails sont dans l'application.",
+    },
+  },
+  'appointment-cancelled': {
+    rw: {
+      inApp: { title: 'Gahunda yahagaritswe', body: 'Gahunda yawe na {doctorName} yo {date}, saa {time} yahagaritswe.' },
+      push: { title: 'IsanoMed', body: 'Gahunda yawe yo {date}, saa {time} yahagaritswe.' },
+      sms: 'IsanoMed: gahunda yawe yo {date}, saa {time} yahagaritswe. Ushobora gufata indi muri porogaramu.',
+    },
+    fr: {
+      inApp: { title: 'Rendez-vous annulé', body: 'Votre rendez-vous avec {doctorName} du {date} à {time} a été annulé.' },
+      push: { title: 'IsanoMed', body: 'Votre rendez-vous du {date} à {time} a été annulé.' },
+      sms: "IsanoMed : votre rendez-vous du {date} à {time} a été annulé. Vous pouvez en prendre un autre dans l'application.",
+    },
+  },
+  'appointment-reminder': {
+    rw: {
+      inApp: { title: 'Kwibutsa gahunda', body: 'Ufite gahunda kwa muganga {date}, saa {time}.' },
+      push: { title: 'IsanoMed irakwibutsa', body: 'Ufite gahunda kwa muganga {date}, saa {time}.' },
+      sms: 'IsanoMed irakwibutsa: ufite gahunda kwa muganga {date}, saa {time}.',
+    },
+    fr: {
+      inApp: { title: 'Rappel de rendez-vous', body: 'Vous avez un rendez-vous le {date} à {time}.' },
+      push: { title: 'Rappel IsanoMed', body: 'Vous avez un rendez-vous le {date} à {time}.' },
+      sms: 'Rappel IsanoMed : vous avez un rendez-vous le {date} à {time}.',
+    },
+  },
+  'new-message': {
+    rw: {
+      inApp: { title: 'Ubutumwa bushya', body: '{senderName} yakoherereje ubutumwa.' },
+      push: { title: 'IsanoMed', body: 'Ufite ubutumwa bushya. Fungura porogaramu ubusome.' },
+      sms: 'IsanoMed: ufite ubutumwa bushya. Injira ubusome: {link}',
+    },
+    fr: {
+      inApp: { title: 'Nouveau message', body: '{senderName} vous a envoyé un message.' },
+      push: { title: 'IsanoMed', body: 'Vous avez un nouveau message. Ouvrez l’application pour le lire.' },
+      sms: 'IsanoMed : vous avez un nouveau message. Connectez-vous pour le lire : {link}',
+    },
+  },
+  'facility-update': {
+    rw: { inApp: { title: '{title}', body: '{body}' }, push: PUSH_GENERIC_RW },
+    fr: { inApp: { title: '{title}', body: '{body}' }, push: PUSH_GENERIC_FR },
+  },
+  'record-correction-decided': {
+    // {outcome} is the decision word sent by the service ("accepted" / "declined"): localizeData() translates it.
+    rw: {
+      inApp: { title: 'Icyifuzo cyawe cyo gukosora cyasubijwe', body: 'Muganga yasubije icyifuzo cyawe cyo gukosora amakuru yawe: {outcome}. Gifungure urebe icyo yanditse.' },
+      push: PUSH_GENERIC_RW,
+    },
+    fr: {
+      inApp: { title: 'Votre demande de correction a reçu une réponse', body: 'Un soignant a répondu à votre demande de correction de votre dossier : {outcome}. Ouvrez-la pour lire sa note.' },
+      push: PUSH_GENERIC_FR,
+    },
+  },
+  'work-update': {
+    rw: { inApp: { title: '{title}', body: '{body}' }, push: { title: 'IsanoMed', body: 'Ufite amakuru mashya y’akazi. Fungura IsanoMed uyarebe.' } },
+    fr: { inApp: { title: '{title}', body: '{body}' }, push: { title: 'IsanoMed', body: 'Vous avez une nouvelle information de travail. Ouvrez IsanoMed pour la voir.' } },
+  },
+  'emergency-contact-alert': {
+    rw: {
+      inApp: { title: 'Impuruza y’ubutabazi', body: '{patientName} yasabye ubufasha saa {time}.' },
+      sms: 'IsanoMed: {patientName} yasabye ubufasha saa {time}. Mumuhamagare. Niba ari mu kaga, hamagara {emergencyNumber}. {link}',
+    },
+    fr: {
+      inApp: { title: 'Alerte d’urgence', body: '{patientName} a demandé de l’aide à {time}.' },
+      sms: "IsanoMed : {patientName} a demandé de l'aide à {time}. Appelez cette personne. En cas de danger, appelez le {emergencyNumber}. {link}",
+    },
+  },
+  'emergency-contact-verify': {
+    rw: {
+      inApp: { title: 'Gusabwa kuba uwo guhamagara mu byihutirwa', body: '{patientName} yakwanditse nk’uwo guhamagara mu byihutirwa.' },
+      sms: '{patientName} yakwanditse kuri IsanoMed nk\'uwo guhamagara mu byihutirwa. Emeza cyangwa wange: {link}',
+    },
+    fr: {
+      inApp: { title: 'Demande de contact d’urgence', body: '{patientName} vous a ajouté comme contact d’urgence.' },
+      sms: "{patientName} vous a ajouté comme contact d'urgence sur IsanoMed. Acceptez ou refusez : {link}",
+    },
+  },
+  'emergency-responder-alert': {
+    rw: {
+      inApp: { title: 'Ubutabazi butegereje', body: 'Ikibazo ({level}) cyafunguwe saa {time} gitegereje umutabazi.' },
+      push: { title: 'IsanoMed ubutabazi', body: 'Ikibazo ({level}) gitegereje umutabazi.' },
+      sms: 'IsanoMed: ikibazo ({level}) cyafunguwe saa {time} gitegereje umutabazi. {link}',
+    },
+    fr: {
+      inApp: { title: 'Urgence en attente', body: 'Un cas ({level}) ouvert à {time} attend un intervenant.' },
+      push: { title: 'Urgence IsanoMed', body: 'Un cas ({level}) attend un intervenant.' },
+      sms: 'IsanoMed : un cas ({level}) ouvert à {time} attend un intervenant. {link}',
+    },
+  },
+  'phone-verify': {
+    rw: {
+      inApp: { title: 'Kwemeza telefoni', body: 'Kode yo kwemeza yoherejwe kuri telefoni yawe.' },
+      sms: 'Kode yawe ya IsanoMed ni {code}. Irangira mu minota {minutes}. Ntuzayihe undi muntu.',
+    },
+    fr: {
+      inApp: { title: 'Confirmation du téléphone', body: 'Un code de confirmation a été envoyé sur votre téléphone.' },
+      sms: 'Votre code IsanoMed est {code}. Il expire dans {minutes} minutes. Ne le partagez avec personne.',
+    },
+  },
+  'delivery-failed-alert': {
+    rw: {
+      inApp: { title: 'Ubutumwa bwihutirwa ntibwagezeyo', body: 'Ubutumwa bwihutirwa ({channel}) ntibwashoboye kugera: {detail}. Fungura igenzura ry’ubutumwa wongere ugerageze.' },
+      push: { title: 'IsanoMed imikorere', body: 'Ubutumwa bwihutirwa ntibwashoboye kugera.' },
+      sms: 'IsanoMed: ubutumwa bwihutirwa ({number}) ntibwagezeyo. Reba igenzura ry\'ubutumwa: {link}',
+    },
+    fr: {
+      inApp: { title: 'Message urgent non remis', body: 'Un message urgent ({channel}) n’a pas pu être remis : {detail}. Ouvrez le suivi des envois pour réessayer.' },
+      push: { title: 'IsanoMed exploitation', body: 'Un message urgent n’a pas pu être remis.' },
+      sms: 'IsanoMed : messages urgents non remis : {number}. Voir le suivi des envois : {link}',
+    },
+  },
+  'security-alert': {
+    rw: {
+      inApp: { title: 'Hagaragaye ibikorwa biteye amakenga', body: '{detail}. Fungura ibyabaye ku mutekano ubisuzume.' },
+      push: { title: 'IsanoMed umutekano', body: 'Hagaragaye ibikorwa biteye amakenga. Fungura porogaramu ubisuzume.' },
+    },
+    fr: {
+      inApp: { title: 'Activité suspecte détectée', body: '{detail}. Ouvrez les événements de sécurité pour l’examiner.' },
+      push: { title: 'Sécurité IsanoMed', body: 'Une activité suspecte a été détectée. Ouvrez l’application pour l’examiner.' },
+    },
+  },
+};
+
+for (const t of list) Object.assign(t.text, TRANSLATIONS[t.name] ?? {});
+
+// ------------------------------------------------------------------ language-specific values
+
+const RW_DAYS = ['Ku cyumweru', 'Kuwa mbere', 'Kuwa kabiri', 'Kuwa gatatu', 'Kuwa kane', 'Kuwa gatanu', 'Kuwa gatandatu'];
+const RW_MONTHS = ['Mutarama', 'Gashyantare', 'Werurwe', 'Mata', 'Gicurasi', 'Kamena', 'Nyakanga', 'Kanama', 'Nzeri', 'Ukwakira', 'Ugushyingo', 'Ukuboza'];
+const FR_DAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+const FR_MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const EN_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const EN_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** A calendar day ("2026-12-30") written out in a language: "Wednesday, 30 December 2026", "Kuwa gatatu, 30 Ukuboza 2026", "mercredi 30 décembre 2026". */
+export const formatDay = (day: string, language: Language): string | null => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
+  const weekday = new Date(Date.UTC(y, mo, d)).getUTCDay();
+  if (language === 'rw') return `${RW_DAYS[weekday]}, ${d} ${RW_MONTHS[mo]} ${y}`;
+  if (language === 'fr') return `${FR_DAYS[weekday]} ${d} ${FR_MONTHS[mo]} ${y}`;
+  return `${EN_DAYS[weekday]}, ${d} ${EN_MONTHS[mo]} ${y}`;
+};
+
+const OUTCOME_WORDS: Record<string, Record<Language, string>> = {
+  accepted: { en: 'accepted', rw: 'cyemewe', fr: 'acceptée' },
+  declined: { en: 'declined', rw: 'cyanzwe', fr: 'refusée' },
+};
+
+/**
+ * Values that depend on the language: `day` (an ISO date sent with the data) is written out as `date`,
+ * and known decision words are translated. Everything else is used as given.
+ */
+export const localizeData = (data: Record<string, string>, language: Language): Record<string, string> => {
+  const out = { ...data };
+  const date = out.day ? formatDay(out.day, language) : null;
+  if (date) out.date = date;
+  if (out.outcome && OUTCOME_WORDS[out.outcome]) out.outcome = OUTCOME_WORDS[out.outcome][language];
+  return out;
+};
+
+// Characters a phone sends in the 7-bit GSM alphabet (160 per part). One character outside it makes the
+// whole message UCS-2 (70 per part), so translated SMS are written with these only.
+const GSM7 = /^[@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&'()*+,\-./0-9:;<=>?¡A-ZÄÖÑÜ§¿a-zäöñüà^{}\\[~\]|€]*$/;
+const SMS_REPLACE: Record<string, string> = { '’': "'", '‘': "'", '“': '"', '”': '"', 'â': 'a', 'ê': 'e', 'î': 'i', 'ô': 'o', 'û': 'u', 'ç': 'c', 'ë': 'e', 'ï': 'i', 'È': 'E', 'Ê': 'E', 'À': 'A', 'Â': 'A', 'Ô': 'O', 'Î': 'I', 'Û': 'U', '…': '...', '\u00a0': ' ', '\u202f': ' ' };
+
+export const isGsm7 = (text: string) => GSM7.test(text);
+
+/** SMS text in plain GSM characters (curly quotes and circumflex letters replaced). */
+export const toSmsText = (text: string) => (isGsm7(text) ? text : [...text].map((c) => (isGsm7(c) ? c : SMS_REPLACE[c] ?? '?')).join(''));
+
 export const TEMPLATES: Record<string, NotificationTemplate> = Object.fromEntries(list.map((t) => [t.name, t]));
 
 export const fill = (text: string, data: Record<string, string>) => text.replace(/\{(\w+)\}/g, (_, key: string) => data[key] ?? '');
 export const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
 
-/** The approved text for a language, falling back to English when that language is not released. */
-export const textsFor = (template: NotificationTemplate, language: string): { texts: Texts; language: Language; fallback: boolean } => {
+/**
+ * The text for the person's language: an approved language always, a draft one only while drafts are
+ * allowed; English otherwise (fallback says so).
+ */
+export const textsFor = (
+  template: NotificationTemplate,
+  language: string,
+  allowDraft: boolean = draftTranslationsAllowed(),
+): { texts: Texts; language: Language; fallback: boolean; draft: boolean } => {
   const lang = language as Language;
-  if (RELEASED_LANGUAGES.includes(lang) && template.text[lang]) return { texts: template.text[lang]!, language: lang, fallback: false };
-  return { texts: template.text.en, language: 'en', fallback: lang !== 'en' };
+  if (RELEASED_LANGUAGES.includes(lang) && template.text[lang]) return { texts: template.text[lang]!, language: lang, fallback: false, draft: false };
+  if (allowDraft && DRAFT_LANGUAGES.includes(lang) && template.text[lang]) return { texts: template.text[lang]!, language: lang, fallback: false, draft: true };
+  return { texts: template.text.en, language: 'en', fallback: lang !== 'en', draft: false };
 };

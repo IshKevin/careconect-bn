@@ -1,15 +1,15 @@
 // USSD menu text, one table per language. Every screen must fit in 182 characters with the
 // "CON " / "END " prefix (tested in src/tests/ussd.test.ts). Placeholders are {name}.
 //
-// Only English is written. 'rw' and 'fr' are DRAFT copies of English, marked so, waiting for the
-// translation pass (the owners review Kinyarwanda and French). Never put diagnoses, values or
+// English is the source. 'rw' and 'fr' are DRAFT translations written by developers (AI-assisted),
+// marked draft until a native speaker has reviewed them. Never put diagnoses, values or
 // medicine names in any of these texts: a basic phone is often shared.
 
 export type UssdLanguage = 'en' | 'rw' | 'fr';
 export const USSD_LANGUAGES: UssdLanguage[] = ['en', 'rw', 'fr'];
 
 export interface UssdTexts {
-  /** DRAFT marker: true while the table is an untranslated copy of English. */
+  /** DRAFT marker: true until a native speaker has reviewed the translation. */
   draft: boolean;
   months: string[];
   chooseLanguage: string;
@@ -74,9 +74,72 @@ const en: UssdTexts = {
   unavailable: 'This service is not available now. In an emergency call {number}.',
 };
 
-// DRAFT: copies of English until the translation pass. Replace each string and set draft: false.
-const rw: UssdTexts = { ...en, draft: true };
-const fr: UssdTexts = { ...en, draft: true };
+// DRAFT translation written by developers (AI-assisted). Must be reviewed by a native speaker before release.
+// `draft: true` stays until that review is done. Same placeholders as English; numbers such as 912 come
+// from the settings, never from these texts.
+const rw: UssdTexts = {
+  draft: true,
+  months: ['Mut', 'Gas', 'Wer', 'Mat', 'Gic', 'Kam', 'Nya', 'Kan', 'Nze', 'Ukw', 'Ugu', 'Uku'],
+  chooseLanguage: en.chooseLanguage,
+  main: 'IsanoMed\n1 Ubutabazi bwihuse\n2 Gahunda zanjye\n3 Ibisubizo n’imiti\n4 Kwibutswa kuri SMS\n5 Hindura ururimi',
+  emergency: 'Ubutabazi: hamagara {number} ubu.\n1 Ohereza SOS kuri IsanoMed\n0 Subira inyuma',
+  emergencyNoAccount: 'Ubutabazi: hamagara {number} ubu.',
+  sosSent: 'SOS yoherejwe. Itsinda ry’ubutabazi rya IsanoMed ryamenyeshejwe. Niba ubishoboye, hamagara {number} ubu.',
+  sosAlreadySent: 'SOS yoherejwe mu minota mike ishize. Itsinda ryamenyeshejwe. Hamagara {number} ubu.',
+  sosFailed: 'SOS ntiyashoboye koherezwa. Hamagara {number} ubu.',
+  noAccount: 'Nta konti ya IsanoMed yemejwe ikoresha iyi nimero. Iyandikishe muri porogaramu ya IsanoMed cyangwa ubaze ku ivuriro.',
+  noPin: 'Banza ushyireho PIN ya USSD muri porogaramu cyangwa ku rubuga rwa IsanoMed, mu Igenamiterere.',
+  enterPin: 'Andika PIN yawe ya IsanoMed y’imibare 4',
+  wrongPin: 'PIN si yo. Ibisigaye: {left}\nAndika PIN y’imibare 4',
+  locked: 'Wibeshye PIN kenshi. Ongera ugerageze mu minota {minutes}.',
+  appointmentsNone: 'Nta gahunda ufite iri imbere.\n0 Subira inyuma',
+  appointmentsList: 'Gahunda zawe zikurikira:\n{list}\nHitamo iyo guhagarika\n0 Subira inyuma',
+  cancelConfirm: 'Uhagarike iyi gahunda?\n{item}\n1 Yego, hagarika\n0 Oya',
+  cancelled: 'Gahunda yawe yahagaritswe.',
+  cancelRefused: 'Iyi gahunda ntigishobora guhagarikirwa hano. Vugana n’ivuriro ryawe.',
+  results: 'Mu minsi 30 ishize ufite ibisubizo bishya {results} n’imiti mishya wandikiwe {prescriptions}. Bireba muri porogaramu ya IsanoMed cyangwa ku ivuriro.\n0 Subira',
+  remindersOn: 'Kwibutswa kuri SMS: BIRAKORA.\n1 Bihagarike\n0 Subira inyuma',
+  remindersOff: 'Kwibutswa kuri SMS: BYAHAGAZE.\n1 Bitangize\n0 Subira inyuma',
+  remindersSaved: 'Byabitswe. Kwibutswa kuri SMS ubu: {state}.',
+  stateOn: 'BIRAKORA',
+  stateOff: 'BYAHAGAZE',
+  invalid: 'Ibyo wahisemo ntibikora.',
+  languageSaved: 'Ururimi rwabitswe.',
+  error: 'Mutwihanganire, habaye ikibazo. Ongera ugerageze nyuma. Mu byihutirwa hamagara {number}.',
+  unavailable: 'Iyi serivisi ntiboneka ubu. Mu byihutirwa hamagara {number}.',
+};
+
+const fr: UssdTexts = {
+  draft: true,
+  months: ['janv', 'févr', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc'],
+  chooseLanguage: en.chooseLanguage,
+  main: 'IsanoMed\n1 Urgence\n2 Mes rendez-vous\n3 Résultats et ordonnances\n4 Rappels par SMS\n5 Changer de langue',
+  emergency: 'Urgence : appelez le {number} maintenant.\n1 Envoyer un SOS à IsanoMed\n0 Retour',
+  emergencyNoAccount: 'Urgence : appelez le {number} maintenant.',
+  sosSent: 'SOS envoyé. L’équipe d’urgence IsanoMed est prévenue. Appelez le {number} maintenant si vous le pouvez.',
+  sosAlreadySent: 'Un SOS a été envoyé il y a quelques minutes. L’équipe est prévenue. Appelez le {number}.',
+  sosFailed: 'Le SOS n’a pas pu être envoyé. Appelez le {number} maintenant.',
+  noAccount: 'Aucun compte IsanoMed confirmé n’utilise ce numéro. Inscrivez-vous dans l’application IsanoMed ou demandez à votre centre de santé.',
+  noPin: 'Créez d’abord un code PIN USSD dans l’application ou sur le site IsanoMed, dans Paramètres.',
+  enterPin: 'Entrez votre code PIN IsanoMed à 4 chiffres',
+  wrongPin: 'PIN incorrect. Essais restants : {left}\nEntrez votre PIN à 4 chiffres',
+  locked: 'Trop de PIN incorrects. Réessayez dans {minutes} minutes.',
+  appointmentsNone: 'Vous n’avez aucun rendez-vous à venir.\n0 Retour',
+  appointmentsList: 'Vos prochains rendez-vous :\n{list}\nChoisissez-en un pour l’annuler\n0 Retour',
+  cancelConfirm: 'Annuler ce rendez-vous ?\n{item}\n1 Oui, annuler\n0 Non',
+  cancelled: 'Votre rendez-vous est annulé.',
+  cancelRefused: 'Ce rendez-vous ne peut plus être annulé ici. Contactez votre centre de santé.',
+  results: 'Ces 30 derniers jours : {results} nouveaux résultats et {prescriptions} nouvelles ordonnances. Consultez-les dans l’application IsanoMed ou au centre.\n0 Retour',
+  remindersOn: 'Rappels SMS : ACTIVÉS.\n1 Désactiver\n0 Retour',
+  remindersOff: 'Rappels SMS : DÉSACTIVÉS.\n1 Activer\n0 Retour',
+  remindersSaved: 'Enregistré. Rappels SMS : {state}.',
+  stateOn: 'ACTIVÉS',
+  stateOff: 'DÉSACTIVÉS',
+  invalid: 'Choix non valide.',
+  languageSaved: 'Langue enregistrée.',
+  error: 'Désolé, un problème est survenu. Réessayez plus tard. En cas d’urgence, appelez le {number}.',
+  unavailable: 'Ce service n’est pas disponible pour le moment. En cas d’urgence, appelez le {number}.',
+};
 
 export const USSD_TEXTS: Record<UssdLanguage, UssdTexts> = { en, rw, fr };
 

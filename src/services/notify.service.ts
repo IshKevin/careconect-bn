@@ -15,7 +15,9 @@ import {
   CHANNELS,
   TEMPLATES,
   fill,
+  localizeData,
   textsFor,
+  toSmsText,
   type Channel,
   type NotificationCategory,
   type NotificationTemplate,
@@ -179,14 +181,16 @@ const insertDelivery = async (d: DeliveryDraft) => {
   return row?.delivery_id ?? null;
 };
 
-const surfaces = (tpl: NotificationTemplate, language: string, data: Record<string, string>) => {
+const surfaces = (tpl: NotificationTemplate, language: string, input: Record<string, string>) => {
   const { texts, language: lang, fallback } = textsFor(tpl, language);
+  // Dates and decision words in the message's language; SMS in plain GSM characters (keeps 160 per part).
+  const data = localizeData(input, lang);
   return {
     lang,
     fallback,
     inApp: { title: fill(texts.inApp.title, data).slice(0, 200), body: fill(texts.inApp.body, data).slice(0, 1000) },
     push: texts.push ? { title: fill(texts.push.title, data), body: fill(texts.push.body, data) } : null,
-    sms: texts.sms ? fill(texts.sms, data) : null,
+    sms: texts.sms ? toSmsText(fill(texts.sms, data)) : null,
   };
 };
 
