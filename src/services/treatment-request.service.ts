@@ -137,7 +137,7 @@ export const requestTreatment = async (patientUserId: string, sessionId: string,
   }
   await db.update(isanoSessions).set({ treatmentRequestId: row.requestId, updatedAt: new Date() }).where(eq(isanoSessions.sessionId, sessionId));
   for (const doctorId of await careTeamDoctors(patientUserId)) {
-    void notify({ userId: doctorId, template: 'isano-request-new', data: {}, link: `/doctor/treatment-requests/${row.requestId}`, dedupeKey: `isano-request-new:${row.requestId}:${doctorId}` });
+    void notify({ userId: doctorId, template: 'isano-request-new', data: {}, link: `/clinical/treatment-requests/${row.requestId}`, dedupeKey: `isano-request-new:${row.requestId}:${doctorId}` });
   }
   return presentRequest(row);
 };
@@ -182,14 +182,14 @@ const move = async (r: TreatmentRequestRow, action: Action, set: Partial<typeof 
 export const withdrawRequest = async (patientUserId: string, requestId: string) => {
   const r = await ownRequest(patientUserId, requestId);
   const row = await move(r, 'withdraw', {}, (tx, u) => closeTask(tx, u.taskId, patientUserId, 'cancelled', 'The patient withdrew the treatment request.'));
-  if (row.assignedTo) void notify({ userId: row.assignedTo, template: 'work-update', data: { title: 'Treatment request withdrawn', body: 'The patient withdrew their treatment request.' }, link: `/doctor/treatment-requests/${row.requestId}`, dedupeKey: `isano-request-withdrawn:${row.requestId}` });
+  if (row.assignedTo) void notify({ userId: row.assignedTo, template: 'work-update', data: { title: 'Treatment request withdrawn', body: 'The patient withdrew their treatment request.' }, link: `/clinical/treatment-requests/${row.requestId}`, dedupeKey: `isano-request-withdrawn:${row.requestId}` });
   return presentRequest(row);
 };
 
 export const replyToDoctor = async (patientUserId: string, requestId: string, text: string) => {
   const r = await ownRequest(patientUserId, requestId);
   const row = await move(r, 'reply', {}, (tx) => tx.insert(treatmentRequestMessages).values({ requestId, fromRole: 'patient', authorUserId: patientUserId, text }));
-  if (row.assignedTo) void notify({ userId: row.assignedTo, template: 'isano-request-new', data: {}, link: `/doctor/treatment-requests/${row.requestId}`, dedupeKey: `isano-request-reply:${row.requestId}:${row.updatedAt.getTime()}` });
+  if (row.assignedTo) void notify({ userId: row.assignedTo, template: 'isano-request-new', data: {}, link: `/clinical/treatment-requests/${row.requestId}`, dedupeKey: `isano-request-reply:${row.requestId}:${row.updatedAt.getTime()}` });
   return presentRequest(row);
 };
 
