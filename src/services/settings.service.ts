@@ -36,6 +36,10 @@ export const settingsSchema = z.object({
   aiSummaryEnabled: z.boolean(),
   aiExplainEnabled: z.boolean(),
   aiDocumentsEnabled: z.boolean(),
+  // Isano: the companion's replies and session summaries, insight wording, reading device photos.
+  aiCompanionEnabled: z.boolean(),
+  aiInsightsEnabled: z.boolean(),
+  aiReadingPhotoEnabled: z.boolean(),
   emergencyNumber: z.string().trim().regex(/^\+?\d{2,15}$/, 'Use digits only, for example 912'),
   emergencyEscalationMinutes: z.number().int().min(1, 'Use at least 1 minute').max(60, 'Use at most 60 minutes'),
 });
@@ -54,6 +58,9 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   aiSummaryEnabled: true,
   aiExplainEnabled: true,
   aiDocumentsEnabled: true,
+  aiCompanionEnabled: true,
+  aiInsightsEnabled: true,
+  aiReadingPhotoEnabled: true,
   emergencyNumber: '912',
   emergencyEscalationMinutes: 5,
 };
@@ -97,10 +104,13 @@ export const SENSITIVE_SETTINGS: (keyof SystemSettings)[] = [
   'aiSummaryEnabled',
   'aiExplainEnabled',
   'aiDocumentsEnabled',
+  'aiCompanionEnabled',
+  'aiInsightsEnabled',
+  'aiReadingPhotoEnabled',
   'emergencyNumber',
   'emergencyEscalationMinutes',
 ];
-const AI_SWITCHES: (keyof SystemSettings)[] = ['aiExtractEnabled', 'aiInterviewEnabled', 'aiSummaryEnabled', 'aiExplainEnabled', 'aiDocumentsEnabled'];
+const AI_SWITCHES: (keyof SystemSettings)[] = ['aiExtractEnabled', 'aiInterviewEnabled', 'aiSummaryEnabled', 'aiExplainEnabled', 'aiDocumentsEnabled', 'aiCompanionEnabled', 'aiInsightsEnabled', 'aiReadingPhotoEnabled'];
 const SUPER_ADMIN_ONLY = (key: keyof SystemSettings, to: unknown) => (AI_SWITCHES.includes(key) && to === true) || key === 'emergencyNumber';
 
 export interface SettingsActor {

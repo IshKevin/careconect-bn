@@ -18,11 +18,11 @@ import { MEASUREMENT_TYPES, saveMeasurement, type ReadingQuality } from './measu
 export const DEVICE_INTEGRATIONS: Record<string, { label: string; readingTypes: string[] }> = {
   health_connect: {
     label: 'Health Connect (Android)',
-    readingTypes: ['blood_pressure', 'heart_rate', 'temperature', 'oxygen_saturation', 'blood_glucose', 'respiratory_rate', 'weight', 'height'],
+    readingTypes: ['blood_pressure', 'heart_rate', 'resting_heart_rate', 'heart_rate_variability', 'steps', 'active_minutes', 'sleep_duration', 'temperature', 'oxygen_saturation', 'blood_glucose', 'respiratory_rate', 'weight', 'height', 'body_fat'],
   },
   apple_health: {
     label: 'Apple Health (iPhone)',
-    readingTypes: ['blood_pressure', 'heart_rate', 'temperature', 'oxygen_saturation', 'blood_glucose', 'respiratory_rate', 'weight', 'height'],
+    readingTypes: ['blood_pressure', 'heart_rate', 'resting_heart_rate', 'heart_rate_variability', 'steps', 'active_minutes', 'sleep_duration', 'temperature', 'oxygen_saturation', 'blood_glucose', 'respiratory_rate', 'weight', 'height', 'body_fat'],
   },
 };
 

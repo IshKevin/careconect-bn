@@ -74,7 +74,41 @@ export const MEASUREMENT_TYPES: Record<string, MeasurementType> = {
   },
   weight: { label: 'Weight', units: ['kg'], range: { hardMin: 1, hardMax: 400 } },
   height: { label: 'Height', units: ['cm'], range: { hardMin: 30, hardMax: 250 } },
+  // Isano device readings. Only physical plausibility limits (to catch typing and sensor errors);
+  // no low/high bands, because there are no approved clinical ranges for these.
+  resting_heart_rate: { label: 'Resting heart rate', units: ['bpm'], range: { hardMin: 20, hardMax: 250 } },
+  heart_rate_variability: { label: 'Heart rate variability', units: ['ms'], range: { hardMin: 1, hardMax: 500 } },
+  steps: { label: 'Steps', units: ['steps'], range: { hardMin: 0, hardMax: 200_000 } },
+  active_minutes: { label: 'Active minutes', units: ['min'], range: { hardMin: 0, hardMax: 1440 } },
+  sleep_duration: { label: 'Sleep', units: ['h', 'min'], toCanonical: { min: (v) => v / 60 }, range: { hardMin: 0, hardMax: 24 } },
+  body_fat: { label: 'Body fat', units: ['%'], range: { hardMin: 2, hardMax: 75 } },
 };
+
+/**
+ * Where each reading type comes from in Android Health Connect (record type, and how the phone turns
+ * it into one reading). Apple Health uses the matching HealthKit quantity types. The phone app reads
+ * only the types the patient turned on and sends them through /measurements/import.
+ */
+export const HEALTH_CONNECT_MAPPING: Record<string, { record: string; note: string; appleHealth: string | null }> = {
+  blood_pressure: { record: 'BloodPressureRecord', note: 'systolic -> value, diastolic -> value2 (mmHg)', appleHealth: 'HKCorrelationTypeIdentifierBloodPressure' },
+  heart_rate: { record: 'HeartRateRecord', note: 'each sample (beatsPerMinute)', appleHealth: 'HKQuantityTypeIdentifierHeartRate' },
+  resting_heart_rate: { record: 'RestingHeartRateRecord', note: 'beatsPerMinute', appleHealth: 'HKQuantityTypeIdentifierRestingHeartRate' },
+  heart_rate_variability: { record: 'HeartRateVariabilityRmssdRecord', note: 'heartRateVariabilityMillis (RMSSD)', appleHealth: 'HKQuantityTypeIdentifierHeartRateVariabilitySDNN (SDNN, not RMSSD)' },
+  steps: { record: 'StepsRecord', note: 'summed per local day; one reading per day, measuredAt = end of the last interval', appleHealth: 'HKQuantityTypeIdentifierStepCount' },
+  active_minutes: { record: 'ExerciseSessionRecord', note: 'session minutes summed per local day', appleHealth: 'HKQuantityTypeIdentifierAppleExerciseTime' },
+  sleep_duration: { record: 'SleepSessionRecord', note: 'session length in hours, measuredAt = session end', appleHealth: 'HKCategoryTypeIdentifierSleepAnalysis (asleep stages summed)' },
+  oxygen_saturation: { record: 'OxygenSaturationRecord', note: 'percentage', appleHealth: 'HKQuantityTypeIdentifierOxygenSaturation (x100)' },
+  respiratory_rate: { record: 'RespiratoryRateRecord', note: 'rate (breaths/min)', appleHealth: 'HKQuantityTypeIdentifierRespiratoryRate' },
+  temperature: { record: 'BodyTemperatureRecord', note: 'temperature in °C', appleHealth: 'HKQuantityTypeIdentifierBodyTemperature' },
+  blood_glucose: { record: 'BloodGlucoseRecord', note: 'level in mmol/L', appleHealth: 'HKQuantityTypeIdentifierBloodGlucose' },
+  weight: { record: 'WeightRecord', note: 'kg', appleHealth: 'HKQuantityTypeIdentifierBodyMass' },
+  height: { record: 'HeightRecord', note: 'metres x 100 -> cm', appleHealth: 'HKQuantityTypeIdentifierHeight' },
+  body_fat: { record: 'BodyFatRecord', note: 'percentage', appleHealth: 'HKQuantityTypeIdentifierBodyFatPercentage (x100)' },
+};
+
+/** Isano: how a reading was captured. */
+export const CAPTURE_METHODS = ['manual', 'photo', 'health_connect', 'apple_health', 'phone_sensor'] as const;
+export type CaptureMethod = (typeof CAPTURE_METHODS)[number];
 
 export const MEASUREMENT_TYPE_KEYS = Object.keys(MEASUREMENT_TYPES);
 
@@ -104,6 +138,9 @@ export interface MeasurementInput {
   clientRecordId?: string;
   /** PB07: set for readings imported from an approved integration (source 'import'). */
   imported?: ImportedFrom;
+  /** Isano: how it was captured; a photo reading names the checked photo it was read from. */
+  captureMethod?: CaptureMethod;
+  sourceFileId?: string;
 }
 
 export const READING_QUALITIES = ['automatic', 'active', 'manual_entry', 'unknown'] as const;
@@ -227,6 +264,10 @@ export const saveMeasurement = async (
       recordedBy: recordedBy.userId,
       notes: input.notes || null,
       clientRecordId: input.clientRecordId ?? null,
+      captureMethod:
+        input.captureMethod ??
+        (input.imported ? (input.imported.integration === 'apple_health' || input.imported.integration === 'health_connect' ? input.imported.integration : null) : recordedBy.source === 'patient' ? 'manual' : null),
+      sourceFileId: input.sourceFileId ?? null,
       ...(input.imported
         ? {
             importIntegration: input.imported.integration,
@@ -298,6 +339,8 @@ const present = (row: typeof patientMeasurements.$inferSelect) => ({
   measuredAt: row.measuredAt,
   source: row.source,
   notes: row.notes,
+  captureMethod: (row.captureMethod as CaptureMethod | null) ?? null,
+  sourceFileId: row.sourceFileId ?? null,
   createdAt: row.createdAt,
   // PB07: where an imported reading came from; null for readings typed in.
   imported: row.importIntegration
@@ -345,4 +388,6 @@ export const measurementTypesForClient = () =>
     label: MEASUREMENT_TYPES[key].label,
     units: MEASUREMENT_TYPES[key].units,
     twoValues: Boolean(MEASUREMENT_TYPES[key].second),
+    limits: { min: MEASUREMENT_TYPES[key].range.hardMin, max: MEASUREMENT_TYPES[key].range.hardMax },
+    healthConnect: HEALTH_CONNECT_MAPPING[key]?.record ?? null,
   }));

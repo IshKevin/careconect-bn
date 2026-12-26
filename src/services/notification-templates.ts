@@ -190,6 +190,46 @@ const list: NotificationTemplate[] = [
     text: { en: { inApp: { title: '{title}', body: '{body}' }, push: { title: 'IsanoMed', body: 'You have a new work update. Open IsanoMed to see it.' } } },
   },
   {
+    // Isano: a doctor decided on, or asked about, the patient's treatment request. Details only in the app
+    // (never a medicine, symptom or decision on the lock screen).
+    name: 'isano-request-update',
+    category: 'care',
+    urgency: 'normal',
+    channels: ['push'],
+    publicFields: [],
+    text: {
+      en: { inApp: { title: 'Your treatment request was updated', body: 'A doctor has looked at your request. Open Isano to see their answer.' }, push: GENERIC_PUSH },
+    },
+  },
+  {
+    // Isano: a patient asked for treatment (or answered the doctor's question).
+    name: 'isano-request-new',
+    category: 'operations',
+    urgency: 'normal',
+    channels: ['push'],
+    publicFields: [],
+    text: {
+      en: {
+        inApp: { title: 'Treatment request from a patient', body: 'A patient you care for asked for treatment through Isano. Open treatment requests to review it.' },
+        push: { title: 'IsanoMed', body: 'You have a new work update. Open IsanoMed to see it.' },
+      },
+    },
+  },
+  {
+    // Isano: a warning sign in a patient's session. The emergency workflow alerts responders; this tells the care team.
+    name: 'isano-red-flag',
+    category: 'operations',
+    urgency: 'normal',
+    channels: ['push'],
+    publicFields: [],
+    text: {
+      en: {
+        inApp: { title: 'Warning sign in an Isano session', body: 'A patient you care for described a possible warning sign to Isano. They were told to call the emergency number, and an emergency case was opened.' },
+        push: { title: 'IsanoMed', body: 'You have an urgent work update. Open IsanoMed to see it.' },
+      },
+    },
+  },
+  {
     name: 'emergency-contact-alert',
     category: 'emergency',
     urgency: 'urgent',
@@ -367,6 +407,30 @@ const TRANSLATIONS: Record<string, { rw: Texts; fr: Texts }> = {
   'work-update': {
     rw: { inApp: { title: '{title}', body: '{body}' }, push: { title: 'IsanoMed', body: 'Ufite amakuru mashya y’akazi. Fungura IsanoMed uyarebe.' } },
     fr: { inApp: { title: '{title}', body: '{body}' }, push: { title: 'IsanoMed', body: 'Vous avez une nouvelle information de travail. Ouvrez IsanoMed pour la voir.' } },
+  },
+  'isano-request-update': {
+    rw: { inApp: { title: 'Icyifuzo cyawe cy’ubuvuzi cyavuguruwe', body: 'Muganga yarebye icyifuzo cyawe. Fungura Isano urebe igisubizo cye.' }, push: PUSH_GENERIC_RW },
+    fr: { inApp: { title: 'Votre demande de traitement a été mise à jour', body: 'Un médecin a examiné votre demande. Ouvrez Isano pour voir sa réponse.' }, push: PUSH_GENERIC_FR },
+  },
+  'isano-request-new': {
+    rw: {
+      inApp: { title: 'Icyifuzo cy’ubuvuzi cy’umurwayi', body: 'Umurwayi ukurikirana yasabye ubuvuzi binyuze kuri Isano. Fungura ibyifuzo by’ubuvuzi ubisuzume.' },
+      push: { title: 'IsanoMed', body: 'Ufite amakuru mashya y’akazi. Fungura IsanoMed uyarebe.' },
+    },
+    fr: {
+      inApp: { title: 'Demande de traitement d’un patient', body: 'Un patient que vous suivez a demandé un traitement via Isano. Ouvrez les demandes de traitement pour l’examiner.' },
+      push: { title: 'IsanoMed', body: 'Vous avez une nouvelle information de travail. Ouvrez IsanoMed pour la voir.' },
+    },
+  },
+  'isano-red-flag': {
+    rw: {
+      inApp: { title: 'Ikimenyetso cy’ibyihutirwa mu kiganiro na Isano', body: 'Umurwayi ukurikirana yabwiye Isano ikimenyetso gishobora kuba icy’ibyihutirwa. Yabwiwe guhamagara nimero y’ubutabazi, kandi dosiye y’ubutabazi yafunguwe.' },
+      push: { title: 'IsanoMed', body: 'Ufite amakuru y’akazi yihutirwa. Fungura IsanoMed uyarebe.' },
+    },
+    fr: {
+      inApp: { title: 'Signe d’alerte dans une session Isano', body: 'Un patient que vous suivez a décrit un possible signe d’alerte à Isano. On lui a dit d’appeler le numéro d’urgence et un dossier d’urgence a été ouvert.' },
+      push: { title: 'IsanoMed', body: 'Vous avez une information de travail urgente. Ouvrez IsanoMed pour la voir.' },
+    },
   },
   'emergency-contact-alert': {
     rw: {

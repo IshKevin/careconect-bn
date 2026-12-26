@@ -225,6 +225,13 @@
       "when": 1799600000000,
       "tag": "0031_analytics_export_state",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1799700000000,
+      "tag": "0032_isano_companion",
+      "breakpoints": true
     }
   ]
 }

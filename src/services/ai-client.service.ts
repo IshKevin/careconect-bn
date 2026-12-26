@@ -15,7 +15,7 @@ import { getSettings } from './settings.service';
 const sourceId = z.string().regex(/^(concern|profile|answer:[a-z0-9_]{1,64})$/);
 
 const traceSchema = z.object({
-  capability: z.enum(['extract', 'interview', 'summary', 'explain', 'documents']),
+  capability: z.enum(['extract', 'interview', 'summary', 'explain', 'documents', 'companion', 'companion_summary', 'insights', 'reading_photo']),
   requestId: z.string(),
   model: z.string(),
   promptVersion: z.string(),
@@ -86,12 +86,61 @@ export const documentsResultSchema = z.object({
 });
 export type DocumentsResult = z.infer<typeof documentsResultSchema>;
 
+// Isano (the patient's companion). Patient-facing text is checked again by the backend
+// (isano-safety.ts) before anyone sees it.
+const companionSourceId = z.string().regex(/^(message|reading|trend|medicine|allergy|result):[a-z0-9_]{1,64}$/);
+const companionSymptom = z.object({ label: z.string().min(1).max(80), sourceIds: z.array(z.string().regex(/^message:[0-9]{1,3}$/)).min(1).max(40) });
+export const companionResultSchema = z.object({
+  reply: z.string().min(1).max(1200),
+  questionId: z.string().regex(/^[a-z0-9_]{1,64}$/).nullable(),
+  suggestions: z.array(z.enum(['add_reading', 'view_readings', 'book_doctor', 'request_treatment', 'sos', 'end_session'])).max(4),
+  sources: z.array(z.object({ id: companionSourceId })).max(10),
+  possibleDanger: z.boolean(),
+  symptoms: z.array(companionSymptom).max(10),
+  notice: z.string().min(1).max(300),
+});
+export type CompanionResult = z.infer<typeof companionResultSchema>;
+
+export const companionSummaryResultSchema = z.object({
+  text: z.string().min(1).max(1500),
+  symptoms: z.array(companionSymptom).max(10),
+  nextSteps: z.array(z.string().min(1).max(200)).max(5),
+  notice: z.string().min(1).max(300),
+});
+export type CompanionSummaryResult = z.infer<typeof companionSummaryResultSchema>;
+
+export const insightsResultSchema = z.object({
+  insights: z.array(z.object({ factId: z.string().regex(/^[a-z0-9_:-]{1,64}$/), title: z.string().min(1).max(80), text: z.string().min(1).max(400) })).min(1).max(20),
+  notice: z.string().min(1).max(300),
+});
+export type InsightsResult = z.infer<typeof insightsResultSchema>;
+
+export const readingPhotoResultSchema = z.object({
+  isDevice: z.boolean(),
+  reading: z
+    .object({
+      type: z.string().regex(/^[a-z_]{1,40}$/),
+      value: z.number().finite(),
+      value2: z.number().finite().nullable(),
+      unit: z.string().min(1).max(20),
+      takenAt: z.string().max(40).nullable(),
+      confidence: z.enum(['high', 'medium', 'low']),
+    })
+    .nullable(),
+  note: z.string().max(300),
+});
+export type ReadingPhotoResult = z.infer<typeof readingPhotoResultSchema>;
+
 const resultSchemas = {
   extract: extractResultSchema,
   interview: interviewResultSchema,
   summary: summaryResultSchema,
   explain: explainResultSchema,
   documents: documentsResultSchema,
+  companion: companionResultSchema,
+  companion_summary: companionSummaryResultSchema,
+  insights: insightsResultSchema,
+  reading_photo: readingPhotoResultSchema,
 } as const;
 
 const paths: Record<AiCapability, string> = {
@@ -100,14 +149,23 @@ const paths: Record<AiCapability, string> = {
   summary: '/v1/summary',
   explain: '/v1/explain',
   documents: '/v1/documents/extract',
+  companion: '/v1/companion/reply',
+  companion_summary: '/v1/companion/summary',
+  insights: '/v1/insights',
+  reading_photo: '/v1/readings/photo',
 };
 
-const killSwitch: Record<AiCapability, 'aiExtractEnabled' | 'aiInterviewEnabled' | 'aiSummaryEnabled' | 'aiExplainEnabled' | 'aiDocumentsEnabled'> = {
+type KillSwitch = 'aiExtractEnabled' | 'aiInterviewEnabled' | 'aiSummaryEnabled' | 'aiExplainEnabled' | 'aiDocumentsEnabled' | 'aiCompanionEnabled' | 'aiInsightsEnabled' | 'aiReadingPhotoEnabled';
+const killSwitch: Record<AiCapability, KillSwitch> = {
   extract: 'aiExtractEnabled',
   interview: 'aiInterviewEnabled',
   summary: 'aiSummaryEnabled',
   explain: 'aiExplainEnabled',
   documents: 'aiDocumentsEnabled',
+  companion: 'aiCompanionEnabled',
+  companion_summary: 'aiCompanionEnabled',
+  insights: 'aiInsightsEnabled',
+  reading_photo: 'aiReadingPhotoEnabled',
 };
 
 type ResultOf<C extends AiCapability> = z.infer<(typeof resultSchemas)[C]>;

@@ -62,6 +62,10 @@ export const patientMeasurements = pgTable('patient_measurements', {
   receivedAt: timestamp('received_at', { withTimezone: true }),
   quality: varchar('quality', { length: 20 }),
   qualityConfidence: numeric('quality_confidence', { precision: 4, scale: 3 }),
+  // Isano: how the reading was captured (manual, photo, health_connect, apple_health, phone_sensor) and,
+  // for a photo reading, the photo the patient confirmed it from.
+  captureMethod: varchar('capture_method', { length: 20 }),
+  sourceFileId: uuid('source_file_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex('patient_measurements_client_record_unique').on(t.patientUserId, t.clientRecordId)]);
 

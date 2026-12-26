@@ -32,6 +32,8 @@ import { addToCareTeam, assertVerified, nameOf, professionalStatus } from './pro
 import { releaseCheck } from './clinical-release.service';
 import { checkForPatient, recordCheck, requireOverrideIfSerious } from './medication-safety.service';
 import { afterRefillApproved, approveRefillForSignedDraft } from './medicines.service';
+import { afterRequestPrescribed, markPrescribedForSignedDraft } from './treatment-request.service';
+import type { TreatmentRequestRow } from '../db/schemas';
 import type { RefillRequest } from '../db/schemas';
 
 // CL10-CL15: assessments, prescriptions, referrals and follow-up tasks.
@@ -290,6 +292,8 @@ const verificationCode = () => Array.from(randomBytes(10), (b) => CODE_ALPHABET[
 export const signPrescription = async (actor: Actor, prescriptionId: string, input: { password: string; safetyOverrideReason?: string }) => {
   await assertVerified(actor, ['doctor']);
   const p = await ownDraft(actor, prescriptionId);
+  // A draft started from an Isano treatment request has no medicines until the doctor adds them.
+  if (!p.items.length) throw new ValidationError('Add at least one medicine before signing');
   const [u] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.userId, actor.userId)).limit(1);
   if (!u || !(await bcrypt.compare(input.password, u.hash))) throw new AuthenticationError('Password is not correct');
   medicineCatalog(); // the list must still be usable at signing time
@@ -300,6 +304,7 @@ export const signPrescription = async (actor: Actor, prescriptionId: string, inp
   const validUntil = new Date(signedAt.getTime() + config.clinicalContent.prescriptionValidDays * 86_400_000);
   const { contentHash, signature } = sealPrescription(p, signedAt, validUntil);
   let refill: RefillRequest | null = null;
+  let treatment: TreatmentRequestRow | null = null;
   const row = await db.transaction(async (tx) => {
     const [signed] = await tx
       .update(prescriptions)
@@ -314,11 +319,14 @@ export const signPrescription = async (actor: Actor, prescriptionId: string, inp
       await recordCheck(tx, { patientUserId: signed.patientUserId, context: 'prescribe', prescriptionId: signed.prescriptionId, actorUserId: actor.userId, check: safety, overrideReason: input.safetyOverrideReason });
       // PD05: signing a prescription started from a refill request is what approves the refill.
       refill = await approveRefillForSignedDraft(tx, signed.prescriptionId, actor.userId);
+      // Isano: signing a prescription started from a treatment request is what marks it prescribed.
+      treatment = await markPrescribedForSignedDraft(tx, signed.prescriptionId, actor.userId);
     }
     return signed;
   });
   if (!row) throw new ConflictError('This prescription was signed or cancelled meanwhile');
   if (refill) void afterRefillApproved(refill);
+  if (treatment) void afterRequestPrescribed(treatment);
   return presentPrescription(row);
 };
 

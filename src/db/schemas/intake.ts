@@ -59,7 +59,7 @@ export const intakeAnswers = pgTable(
 );
 export type IntakeAnswer = typeof intakeAnswers.$inferSelect;
 
-export const AI_CAPABILITIES = ['extract', 'interview', 'summary', 'explain', 'documents'] as const;
+export const AI_CAPABILITIES = ['extract', 'interview', 'summary', 'explain', 'documents', 'companion', 'companion_summary', 'insights', 'reading_photo'] as const;
 export type AiCapability = (typeof AI_CAPABILITIES)[number];
 
 export const aiRuns = pgTable('ai_runs', {

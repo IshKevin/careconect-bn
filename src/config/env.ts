@@ -161,6 +161,10 @@ const envSchema = z.object({
   SENSOR_ALERT_CONFIG: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/).default('sensor-alerts@0.1.0'),
   // AI11: what may be extracted from uploaded documents (isanomed-clinical/clinical-content).
   DOCUMENT_EXTRACTION_LIST: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/).default('document-extraction@0.1.0'),
+  // Isano companion: its rules, approved question lists and warning-sign phrases; and the home devices whose
+  // screen photo the AI may read (isanomed-clinical/clinical-content, DRAFT).
+  ISANO_COMPANION_CONTENT: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/).default('isano-companion@0.1.0'),
+  READING_PHOTO_CONTENT: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/).default('reading-photo@0.1.0'),
   // EM13: how often unacknowledged emergency alerts are checked for escalation (0 turns it off).
   ESCALATION_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(60),
   // AD13: how often the alert worker runs the service checks (0 turns it off).
@@ -388,6 +392,8 @@ export const config = {
     trendRules: envVars.TREND_RULES,
     sensorAlertConfig: envVars.SENSOR_ALERT_CONFIG,
     documentExtractionList: envVars.DOCUMENT_EXTRACTION_LIST,
+    isanoCompanion: envVars.ISANO_COMPANION_CONTENT,
+    readingPhoto: envVars.READING_PHOTO_CONTENT,
   },
   devices: {
     approvedIntegrations: (envVars.APPROVED_DEVICE_INTEGRATIONS ?? (envVars.NODE_ENV === 'production' ? '' : 'health_connect'))

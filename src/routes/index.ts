@@ -39,6 +39,7 @@ import { ussdDeps } from '../services/ussd/data';
 import { clinicalSupportRouter, contentAdminRouter, patientSupportRouter } from './patient-support.router';
 import { clinicalSignalsRouter, documentSignalsRouter, patientSignalsRouter } from './health-signals.router';
 import { dataCollectionAdminRouter, myDataRouter } from './data-insights.router';
+import { clinicalIsanoRouter, patientIsanoRouter } from './isano.router';
 
 const router = Router();
 
@@ -52,6 +53,9 @@ router.use(`/api/${config.apiVersion}/admin`, contentAdminRouter);
 router.use(`/api/${config.apiVersion}/patient`, patientSignalsRouter);
 router.use(`/api/${config.apiVersion}/clinical`, clinicalSignalsRouter);
 router.use(`/api/${config.apiVersion}`, documentSignalsRouter);
+// Isano companion (fixed paths, no catch-all parameters).
+router.use(`/api/${config.apiVersion}/patient`, patientIsanoRouter);
+router.use(`/api/${config.apiVersion}/clinical`, clinicalIsanoRouter);
 router.use(`/api/${config.apiVersion}/patient`, myDataRouter);
 router.use(`/api/${config.apiVersion}/admin`, dataCollectionAdminRouter);
 router.use(`/api/${config.apiVersion}/patient`, patientRouter);

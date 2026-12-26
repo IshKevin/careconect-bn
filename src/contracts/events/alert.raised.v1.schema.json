@@ -56,7 +56,8 @@
             "checkin",
             "measurement",
             "crisis",
-            "sensor"
+            "sensor",
+            "isano"
           ]
         }
       }

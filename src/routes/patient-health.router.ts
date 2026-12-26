@@ -1,3 +1,4 @@
+import { assertPhotoFile } from '../services/isano-photo.service';
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { requireAuth, requirePatient, requireDoctor, requireMedicalAccess } from '../middleware/authMiddleware';
@@ -14,7 +15,7 @@ import {
   sendVerification,
   updateContact,
 } from '../services/emergency-contact.service';
-import { addMeasurement, deleteMeasurement, listMeasurements, measurementTypesForClient, MEASUREMENT_TYPE_KEYS } from '../services/measurement.service';
+import { type MeasurementInput, addMeasurement, deleteMeasurement, listMeasurements, measurementTypesForClient, MEASUREMENT_TYPE_KEYS } from '../services/measurement.service';
 import { addCheckin, listCheckins, TRENDS, WARNING_SIGNS } from '../services/symptom.service';
 import { createCarePlan, listCarePlans, listCarePlanVersions, reviseCarePlan, setCarePlanStatus } from '../services/care-plan.service';
 import { getAccessHistory, getTimeline, setRecordVerification } from '../services/patient-record.service';
@@ -127,6 +128,12 @@ const measurementSchema = z
     clientRecordId: uuid.optional(),
   })
   .strict();
+// Isano: the patient app also says how a reading was captured. A photo reading names the photo it was
+// read from (POST /patient/readings/photo); the patient has checked or corrected the numbers.
+const patientMeasurementSchema = measurementSchema
+  .extend({ source: z.enum(['manual', 'photo', 'phone_sensor']).optional(), fileId: uuid.optional() })
+  .strict()
+  .refine((b) => (b.source === 'photo') === Boolean(b.fileId), { message: 'A photo reading needs the fileId of its photo (and only a photo reading has one)', path: ['fileId'] });
 const measurementQuery = (req: Request) => ({
   ...page(req),
   type: parse(z.enum(MEASUREMENT_TYPE_KEYS as [string, ...string[]]).optional(), req.query.type),
@@ -136,7 +143,11 @@ router.get('/measurements', ...patientOnly, handle((req) => listMeasurements(me(
 router.post(
   '/measurements',
   ...patientOnly,
-  handle((req) => addMeasurement(me(req), parse(measurementSchema, req.body) as never, { userId: me(req), source: 'patient' }), 201),
+  handle(async (req) => {
+    const { source, fileId, ...body } = parse(patientMeasurementSchema, req.body) as z.infer<typeof patientMeasurementSchema>;
+    if (fileId) await assertPhotoFile(me(req), fileId);
+    return addMeasurement(me(req), { ...(body as unknown as MeasurementInput), captureMethod: source ?? 'manual', ...(fileId ? { sourceFileId: fileId } : {}) }, { userId: me(req), source: 'patient' });
+  }, 201),
 );
 router.delete('/measurements/:measurementId', ...patientOnly, handle((req) => deleteMeasurement(me(req), id(req, 'measurementId'))));
 
