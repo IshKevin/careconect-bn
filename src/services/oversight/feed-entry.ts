@@ -14,6 +14,8 @@ export const HEALTH_FIELD_PATTERN =
 /** Categories where a change's field names (and, for features and prices, its values) are shown. */
 const CHANGE_FIELDS_SHOWN: ReadonlySet<OversightCategory> = new Set(['features_prices', 'accounts', 'licences', 'admin']);
 const CHANGE_VALUES_SHOWN: ReadonlySet<OversightCategory> = new Set(['features_prices']);
+/** From a whole record logged as one change (a new price row), only these fields are shown. */
+const RECORD_FIELDS_SHOWN = ['chargeMode', 'amountRwf', 'firstUseFree', 'status', 'enabled'] as const;
 
 export interface OversightRawRow {
   logId: string;
@@ -89,7 +91,11 @@ export const toFeedEntry = (row: OversightRawRow): OversightFeedEntry => {
       for (const k of keys) {
         const v = (raw as Record<string, unknown>)[k];
         if (v && typeof v === 'object' && !Array.isArray(v)) {
-          changes[k] = { from: scalar((v as Record<string, unknown>).from), to: scalar((v as Record<string, unknown>).to) };
+          // { from, to } pairs; from a whole record (a price row, say) only a few named price fields are copied.
+          if ('from' in v || 'to' in v) changes[k] = { from: scalar((v as Record<string, unknown>).from), to: scalar((v as Record<string, unknown>).to) };
+          else
+            for (const f of RECORD_FIELDS_SHOWN)
+              if (f in v) changes[`${k}.${f}`] = { from: null, to: scalar((v as Record<string, unknown>)[f]) };
         } else if (typeof v !== 'object') {
           changes[k] = { from: null, to: scalar(v) };
         }

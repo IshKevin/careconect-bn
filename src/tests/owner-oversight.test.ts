@@ -257,6 +257,22 @@ describe('no health content (owner decision)', () => {
     expect(e.changedFields).toEqual(['price', 'enabled']);
   });
 
+  it('from a new price row only the named price fields are shown', () => {
+    const e = toFeedEntry(
+      raw({
+        action: 'POST /api/v1/admin/feature-catalogue/:key/prices',
+        details: { changes: { key: 'health_education', price: { priceId: 'p1', chargeMode: 'paid', amountRwf: 1500, status: 'draft', createdBy: 'u1', notes: 'secret' } } },
+      }),
+    );
+    expect(e.changes).toEqual({
+      key: { from: null, to: 'health_education' },
+      'price.chargeMode': { from: null, to: 'paid' },
+      'price.amountRwf': { from: null, to: 1500 },
+      'price.status': { from: null, to: 'draft' },
+    });
+    expect(JSON.stringify(e)).not.toContain('secret');
+  });
+
   it('long refusal text is dropped (it could quote a record)', () => {
     const e = toFeedEntry(raw({ action: 'access.denied', details: { outcome: 'denied', reason: 'x'.repeat(200) } }));
     expect(e.refusal).toBeNull();

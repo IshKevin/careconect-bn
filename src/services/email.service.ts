@@ -46,9 +46,16 @@ const escapeHtml = (value: string): string =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
+// The IsanoMed logo (isanomed-infra/brand/email), served by the patient web from public/brand/. Shown at
+// half its pixel size for sharp rendering; it has its own white background so dark-mode clients keep it legible.
+const emailLogoUrl = (): string => `${config.sites.app}/brand/email-logo-light.png`;
+
 const layout = (title: string, bodyHtml: string): string => `<!doctype html>
 <html lang="en">
   <body style="font-family: Arial, Helvetica, sans-serif; color: #1f2937; line-height: 1.5;">
+    <div style="border-top: 4px solid #048679; padding-top: 8px;">
+      <img src="${escapeHtml(emailLogoUrl())}" width="240" height="72" alt="IsanoMed" style="display: block; border: 0; outline: none; text-decoration: none;" />
+    </div>
     <h2 style="color: #0f766e;">${escapeHtml(title)}</h2>
     ${bodyHtml}
     <p style="color: #6b7280; font-size: 12px;">IsanoMed. This is an automated message. Do not reply with health information.</p>

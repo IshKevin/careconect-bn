@@ -1,6 +1,7 @@
 import PDFDocument from 'pdfkit';
 import { config } from '../config/env';
 import type { InvoiceSummary } from '../db/schemas/invoices';
+import { BRAND_TEAL, P_BLOCK, P_CROSS, P_SWOOSH, P_WORDMARK_LOCKUP, VB_LOCKUP } from './brand-paths';
 
 // Renders a single invoice as a PDF. Pure JavaScript (PDFKit), so no browser or system fonts are needed.
 
@@ -22,6 +23,21 @@ const STATUS_LABEL: Record<InvoiceSummary['invoiceStatus'], string> = {
   cancelled: 'Cancelled',
 };
 
+// The IsanoMed lockup (mark + wordmark) in brand teal, drawn as vectors from the logo's own paths. On white
+// paper the teal-on-white knock-out is: the logo's white parts in teal, its teal parts in white, in the logo's order.
+const drawLogo = (doc: PDFKit.PDFDocument, x: number, y: number, width: number): void => {
+  const [vx, vy, vw] = VB_LOCKUP.split(' ').map(Number);
+  const k = width / vw;
+  doc.save();
+  doc.translate(x - vx * k, y - vy * k).scale(k);
+  doc.lineWidth(0.5).miterLimit(10);
+  doc.path(P_CROSS).fillAndStroke('#ffffff', BRAND_TEAL);
+  doc.path(P_BLOCK).fillAndStroke(BRAND_TEAL, '#ffffff');
+  doc.path(P_SWOOSH).fillAndStroke('#ffffff', BRAND_TEAL);
+  doc.path(P_WORDMARK_LOCKUP).fill(BRAND_TEAL);
+  doc.restore();
+};
+
 export const renderInvoicePdf = (invoice: InvoiceSummary): Promise<Buffer> =>
   new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', margin: 50, info: { Title: `Invoice ${invoice.invoiceNumber}`, Author: 'IsanoMed' } });
@@ -30,8 +46,10 @@ export const renderInvoicePdf = (invoice: InvoiceSummary): Promise<Buffer> =>
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    doc.fontSize(22).fillColor('#0f766e').text('IsanoMed', { continued: false });
-    doc.fontSize(9).fillColor('#6b7280').text('Healthcare management, Rwanda');
+    // Logo 160 pt wide (about 53 pt high), then the tagline under it.
+    drawLogo(doc, 50, 40, 160);
+    doc.y = 40 + Math.round((160 * 50.28) / 153) + 4;
+    doc.fontSize(9).fillColor('#6b7280').text('Healthcare management, Rwanda', 50);
     doc.moveDown(1.5);
 
     doc.fontSize(16).fillColor('#111827').text('INVOICE');

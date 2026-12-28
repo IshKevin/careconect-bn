@@ -474,7 +474,7 @@ export const evaluateOversightAlerts = async () => {
     const rule = alertRuleFor(entry.action) ?? (entry.action === 'job.failed' ? ACTION_ALERT_RULES.find((x) => x.kind === 'failed_job') : undefined);
     if (!rule) continue;
     const who = entry.actor.name ?? (entry.actor.mrn ? `Patient ${entry.actor.mrn}` : entry.actor.role ?? 'system');
-    const what = entry.changes ? ` (${Object.entries(entry.changes).map(([k, v]) => `${k}: ${v.from ?? '–'} → ${v.to ?? '–'}`).join(', ')})` : '';
+    const what = entry.changes ? ` (${Object.entries(entry.changes).map(([k, v]) => (v.from === null ? `${k}: ${v.to ?? '–'}` : `${k}: ${v.from} → ${v.to ?? '–'}`)).join(', ')})` : '';
     const target = entry.target ? ` ${entry.target.type} ${entry.target.id.slice(0, 8)}` : '';
     if (
       await raise({
