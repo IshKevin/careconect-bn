@@ -683,7 +683,12 @@ export const paymentWaySchema = z
   .object({
     payerKind: z.enum(['patient', 'other']),
     payerName: z.string().trim().min(2, 'Enter the payer’s name').max(200).optional(),
-    payerPhone: z.string().trim().min(9, 'Enter the payer’s telephone').max(20),
+    payerPhone: z.string().trim().min(9, 'Enter the payer’s telephone').max(20).optional(),
+    /**
+     * "registered": the patient pays from the telephone on their account. The doctor never sees or types the
+     * full number (the panel shows it masked); only for payerKind "patient", and without payerPhone.
+     */
+    payerPhoneSource: z.enum(['registered', 'entered']).optional(),
     /** PAY-5: someone other than the patient is named only with the patient's agreement. */
     payerAgreedByPatient: z.boolean().optional(),
     paymentWay: z.enum(PAYMENT_WAYS),
@@ -781,14 +786,28 @@ export const recordPaymentWay = async (actor: Actor, appointmentId: string, body
   if (input.paymentWay !== 'bank_transfer' && !clinic.merchant_account_ref) throw new ValidationError('The clinic has no merchant account for card or mobile money yet. Choose bank transfer or ask the clinic to add one.');
 
   const who = await people(appointmentId);
+  const useRegistered = input.payerPhoneSource === 'registered';
+  if (useRegistered && input.payerKind !== 'patient') {
+    throw new ValidationError('The registered telephone is the patient’s own: enter the payer’s telephone', [{ field: 'payerPhoneSource', message: 'Only when the patient pays' }]);
+  }
+  if (useRegistered && input.payerPhone) {
+    throw new ValidationError('Send either the registered telephone or a typed one, not both', [{ field: 'payerPhone', message: 'Leave empty to use the registered telephone' }]);
+  }
+  if (useRegistered && !who.patientPhone) {
+    throw new ValidationError('The patient has no telephone on file: enter the number they will pay from', [{ field: 'payerPhone', message: 'Enter the payer’s telephone' }]);
+  }
+  if (!useRegistered && !input.payerPhone) {
+    throw new ValidationError('Enter the payer’s telephone', [{ field: 'payerPhone', message: 'Enter the payer’s telephone' }]);
+  }
+  const rawPhone = useRegistered ? who.patientPhone! : input.payerPhone!;
   let phone: string;
   if (input.paymentWay === 'mtn_momo' || input.paymentWay === 'airtel_money') {
-    const check = checkPayerPhone(input.payerPhone, input.paymentWay);
+    const check = checkPayerPhone(rawPhone, input.paymentWay);
     if (!check.ok) throw new ValidationError((check as { message: string }).message, [{ field: 'payerPhone', message: (check as { message: string }).message }]);
     phone = (check as { e164: string }).e164;
   } else {
-    const e164 = normalizeRwandaMobile(input.payerPhone);
-    if (!e164) throw new ValidationError('Enter a Rwandan mobile number, for example 078 123 4567', [{ field: 'payerPhone', message: 'Enter a Rwandan mobile number' }]);
+    const e164 = normalizeRwandaMobile(rawPhone);
+    if (!e164) throw new ValidationError(useRegistered ? 'The registered telephone is not a Rwandan mobile number: enter the number they will pay from' : 'Enter a Rwandan mobile number, for example 078 123 4567', [{ field: 'payerPhone', message: 'Enter a Rwandan mobile number' }]);
     phone = e164;
   }
   if (input.payerKind === 'other') {

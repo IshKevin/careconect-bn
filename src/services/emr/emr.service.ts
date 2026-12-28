@@ -1089,7 +1089,37 @@ const patientReported = async (patientUserId: string) => {
     q(sql`SELECT visit_id, status, outcome, created_at FROM screening_visits WHERE patient_user_id = ${patientUserId} ORDER BY created_at DESC LIMIT 10`),
     q(sql`SELECT checkin_id, content_ref, wants_contact, cardinality(crisis_flags) AS crisis_flags, created_at FROM wellbeing_checkins WHERE patient_user_id = ${patientUserId} ORDER BY created_at DESC LIMIT 10`),
   ]);
-  return { label: 'Reported by the patient', measurements, symptomCheckins: symptoms, isanoSessions: isano, screeningVisits: screening, wellbeingCheckins: wellbeing };
+  // The contract's camelCase shape (PatientReported): never raw database rows.
+  const str = (v: unknown) => (v === null || v === undefined ? null : String(v));
+  const numOrNull = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
+  const at = (v: unknown) => {
+    if (v === null || v === undefined) return null;
+    // Raw SQL can return Postgres text ("2026-12-28 10:00:00+00"); make it ISO 8601 first.
+    const text = typeof v === 'string' ? v.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00') : (v as Date);
+    const d = new Date(text);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  };
+  return {
+    label: 'Reported by the patient',
+    measurements: measurements.map((r) => ({
+      measurementId: String(r.measurement_id), type: String(r.type), value: numOrNull(r.value), value2: numOrNull(r.value2),
+      unit: str(r.unit), flag: str(r.flag), source: str(r.source), measuredAt: at(r.measured_at),
+    })),
+    symptomCheckins: symptoms.map((r) => ({
+      checkinId: String(r.checkin_id), symptoms: Array.isArray(r.symptoms) ? (r.symptoms as unknown[]).map(String) : [],
+      severity: numOrNull(r.severity), trend: str(r.trend), createdAt: at(r.created_at),
+    })),
+    isanoSessions: isano.map((r) => ({
+      sessionId: String(r.session_id), status: str(r.status), redFlag: r.red_flag === null || r.red_flag === undefined ? null : Boolean(r.red_flag),
+      startedAt: at(r.started_at), endedAt: at(r.ended_at),
+    })),
+    screeningVisits: screening.map((r) => ({ visitId: String(r.visit_id), status: str(r.status), outcome: str(r.outcome), createdAt: at(r.created_at) })),
+    wellbeingCheckins: wellbeing.map((r) => ({
+      checkinId: String(r.checkin_id), contentRef: str(r.content_ref),
+      wantsContact: r.wants_contact === null || r.wants_contact === undefined ? null : Boolean(r.wants_contact),
+      crisisFlags: Number(r.crisis_flags ?? 0), createdAt: at(r.created_at),
+    })),
+  };
 };
 
 export const getPatientFile = async (actor: Actor, patientUserId: string, options: FileOptions = {}) => {
@@ -1132,28 +1162,64 @@ export const getPatientFile = async (actor: Actor, patientUserId: string, option
 /** The doctor's (or nurse's) patients: bookings, past consultations and care-team places. */
 export const listMyPatients = async (actor: Actor, options: { q?: string } = {}) => {
   if (!['doctor', 'nurse'].includes(actor.userType)) throw new AuthorizationError('Only doctors and nurses have a patient list');
-  const [own] = await db.select({ id: doctors.doctorId }).from(doctors).where(eq(doctors.userId, actor.userId)).limit(1);
-  const doctorId = own?.id ?? '00000000-0000-0000-0000-000000000000';
   const search = options.q?.trim() ? `%${options.q.trim().toLowerCase()}%` : null;
-  const result = await db.execute(sql`
-    WITH mine AS (
-      SELECT patient_id AS uid FROM appointments WHERE doctor_id = ${doctorId}
-      UNION SELECT patient_id FROM consultations WHERE doctor_id = ${doctorId}
-      UNION SELECT patient_user_id FROM care_team WHERE clinician_user_id = ${actor.userId} AND ended_at IS NULL
-    )
-    SELECT u.user_id, p.first_name, p.last_name, p.date_of_birth, p.gender,
-      (SELECT max(a.scheduled_date) FROM appointments a WHERE a.patient_id = u.user_id AND a.doctor_id = ${doctorId} AND a.scheduled_date <= CURRENT_DATE AND a.appointment_status NOT IN ('cancelled', 'rescheduled')) AS last_visit,
-      (SELECT row_to_json(n) FROM (SELECT a.appointment_id, a.scheduled_date, a.scheduled_time, a.appointment_status
-          FROM appointments a WHERE a.patient_id = u.user_id AND a.doctor_id = ${doctorId} AND a.scheduled_date >= CURRENT_DATE
-            AND a.appointment_status IN ('scheduled', 'confirmed', 'in_progress')
-          ORDER BY a.scheduled_date, a.scheduled_time LIMIT 1) n) AS next_appointment,
-      (SELECT count(*)::int FROM consultations c WHERE c.patient_id = u.user_id AND c.doctor_id = ${doctorId} AND c.status <> 'signed') AS open_consultations
-    FROM mine JOIN users u ON u.user_id = mine.uid AND u.user_type = 'patient'
-    LEFT JOIN user_profiles p ON p.user_id = u.user_id
-    WHERE ${search}::text IS NULL OR lower(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')) LIKE ${search}
-    ORDER BY last_visit DESC NULLS LAST, p.last_name
-    LIMIT 500`);
-  const rows = ((result as unknown as { rows?: unknown[] }).rows ?? (result as unknown as unknown[])) as Record<string, unknown>[];
+  let result: unknown;
+  if (actor.userType === 'doctor') {
+    const [own] = await db.select({ id: doctors.doctorId }).from(doctors).where(eq(doctors.userId, actor.userId)).limit(1);
+    const doctorId = own?.id ?? '00000000-0000-0000-0000-000000000000';
+    result = await db.execute(sql`
+      WITH mine AS (
+        SELECT patient_id AS uid FROM appointments WHERE doctor_id = ${doctorId}
+        UNION SELECT patient_id FROM consultations WHERE doctor_id = ${doctorId}
+        UNION SELECT patient_user_id FROM care_team WHERE clinician_user_id = ${actor.userId} AND ended_at IS NULL
+      )
+      SELECT u.user_id, p.first_name, p.last_name, p.date_of_birth, p.gender,
+        (SELECT max(a.scheduled_date) FROM appointments a WHERE a.patient_id = u.user_id AND a.doctor_id = ${doctorId} AND a.scheduled_date <= CURRENT_DATE AND a.appointment_status NOT IN ('cancelled', 'rescheduled')) AS last_visit,
+        (SELECT row_to_json(n) FROM (SELECT a.appointment_id, a.scheduled_date, a.scheduled_time, a.appointment_status
+            FROM appointments a WHERE a.patient_id = u.user_id AND a.doctor_id = ${doctorId} AND a.scheduled_date >= CURRENT_DATE
+              AND a.appointment_status IN ('scheduled', 'confirmed', 'in_progress')
+            ORDER BY a.scheduled_date, a.scheduled_time LIMIT 1) n) AS next_appointment,
+        (SELECT count(*)::int FROM consultations c WHERE c.patient_id = u.user_id AND c.doctor_id = ${doctorId} AND c.status <> 'signed') AS open_consultations
+      FROM mine JOIN users u ON u.user_id = mine.uid AND u.user_type = 'patient'
+      LEFT JOIN user_profiles p ON p.user_id = u.user_id
+      WHERE ${search}::text IS NULL OR lower(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')) LIKE ${search}
+      ORDER BY last_visit DESC NULLS LAST, p.last_name
+      LIMIT 500`);
+  } else {
+    // A nurse: the same relations the permission engine grants (care_team_nurse, facility_nurse): patients on
+    // their care team, and patients booked or seen at a facility where they are an active nurse. Visits and
+    // open consultations are counted at those facilities only.
+    result = await db.execute(sql`
+      WITH my_facilities AS (
+        SELECT m.facility_id FROM facility_memberships m
+        JOIN facilities f ON f.facility_id = m.facility_id
+        JOIN organizations o ON o.organization_id = f.organization_id
+        WHERE m.user_id = ${actor.userId} AND m.status = 'active' AND m.role::text = 'nurse'
+          AND f.verification_status = 'verified' AND o.status = 'active'
+      ),
+      visits AS (
+        SELECT a.* FROM appointments a JOIN doctors d ON d.doctor_id = a.doctor_id
+        WHERE a.appointment_status <> 'cancelled' AND COALESCE(a.facility_id, d.facility_id) IN (SELECT facility_id FROM my_facilities)
+      ),
+      mine AS (
+        SELECT patient_id AS uid FROM visits
+        UNION SELECT patient_user_id FROM care_team WHERE clinician_user_id = ${actor.userId} AND ended_at IS NULL
+      )
+      SELECT u.user_id, p.first_name, p.last_name, p.date_of_birth, p.gender,
+        (SELECT max(v.scheduled_date) FROM visits v WHERE v.patient_id = u.user_id AND v.scheduled_date <= CURRENT_DATE AND v.appointment_status NOT IN ('cancelled', 'rescheduled')) AS last_visit,
+        (SELECT row_to_json(n) FROM (SELECT v.appointment_id, v.scheduled_date, v.scheduled_time, v.appointment_status
+            FROM visits v WHERE v.patient_id = u.user_id AND v.scheduled_date >= CURRENT_DATE
+              AND v.appointment_status IN ('scheduled', 'confirmed', 'in_progress')
+            ORDER BY v.scheduled_date, v.scheduled_time LIMIT 1) n) AS next_appointment,
+        (SELECT count(*)::int FROM consultations c JOIN visits v ON v.appointment_id = c.appointment_id
+            WHERE c.patient_id = u.user_id AND c.status <> 'signed') AS open_consultations
+      FROM mine JOIN users u ON u.user_id = mine.uid AND u.user_type = 'patient'
+      LEFT JOIN user_profiles p ON p.user_id = u.user_id
+      WHERE ${search}::text IS NULL OR lower(coalesce(p.first_name, '') || ' ' || coalesce(p.last_name, '')) LIKE ${search}
+      ORDER BY last_visit DESC NULLS LAST, p.last_name
+      LIMIT 500`);
+  }
+  const rows = ((result as { rows?: unknown[] }).rows ?? (result as unknown[])) as Record<string, unknown>[];
   // The engine has the last word (an expired licence or ended care-team place removes access at once).
   const allowed = await Promise.all(rows.map((r) => can(actor, 'clinical.view', String(r.user_id)).then((d) => d.allowed)));
   return rows

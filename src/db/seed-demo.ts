@@ -4,11 +4,12 @@ import * as bcrypt from 'bcrypt';
 import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { db } from '../config/database';
 import { config } from '../config/env';
-import { appointments, departments, labTests, pharmacyProducts, stockMovements, facilitySchedules, facilityServices, carePlans, carePlanVersions, emergencyResponders, patientConsents, patientEmergencyContacts, patientGuardians, patientPreferences, consultations, doctorAvailability, doctors, facilities, facilityMemberships, invoices, organizations, patientMeasurements, patients, professionalCredentials, userProfiles, users } from '../db/schemas';
+import { appointments, departments, labOrderItems, labOrders, labTests, pharmacyProducts, stockMovements, facilitySchedules, facilityServices, carePlans, carePlanVersions, emergencyResponders, patientConsents, patientEmergencyContacts, patientGuardians, patientPreferences, consultations, doctorAvailability, doctors, facilities, facilityMemberships, invoices, organizations, patientMeasurements, patients, professionalCredentials, userProfiles, users } from '../db/schemas';
 import { DEMO_ACCOUNTS, DEMO_DEPENDENT, DEMO_PASSWORD, DEMO_PATIENT_IDENTITY } from './demo-accounts';
 import { idDigest, GUARDIAN_CONSENT_VERSION } from '../services/patient-identity.service';
 import { CONSENT_PURPOSES } from '../services/consent.service';
 import { licenceYearEnd } from '../services/professional.service';
+import { saveDraft, signConsultation, startConsultation } from '../services/emr/emr.service';
 
 // Demo accounts for showing the app: an admin, doctors, a patient (with a child they are guardian for),
 // clinic staff, with sample data (a verified demo clinic, doctor availability, a past consultation with an
@@ -376,21 +377,46 @@ const create = async (): Promise<void> => {
   for (const otherDoctorId of [pendingDoctorId, expiredDoctorId]) {
     const [booked] = await db.select({ id: appointments.appointmentId }).from(appointments).where(and(eq(appointments.patientId, patientUserId), eq(appointments.doctorId, otherDoctorId))).limit(1);
     if (!booked) {
-      await db.insert(appointments).values({ patientId: patientUserId, doctorId: otherDoctorId, appointmentType: 'consultation', appointmentStatus: 'completed', scheduledDate: kigaliDate(-10), scheduledTime: '11:00:00', consultationFee: '5000.00' });
+      await db.insert(appointments).values({ patientId: patientUserId, doctorId: otherDoctorId, facilityId, appointmentType: 'consultation', appointmentStatus: 'completed', scheduledDate: kigaliDate(-10), scheduledTime: '11:00:00', consultationFee: '5000.00' });
     }
   }
 
   // Demo patient: agreed to every consent purpose, so video calls and the rest can be tried.
   await grantAllForDemo(patientUserId);
 
-  // Sample history only on the first run, so repeated runs do not pile up appointments.
-  const [anyAppointment] = await db.select({ id: appointments.appointmentId }).from(appointments).where(eq(appointments.patientId, patientUserId)).limit(1);
+  // PAY-8/PAY-12: the demo clinic gets a verified DEMO merchant account and a DEMO bank account, so every way
+  // to pay can be tried locally. Made-up values, clearly marked; set only while the clinic has none, so changes
+  // made in the app are kept.
+  await db
+    .update(facilities)
+    .set({
+      merchantProvider: 'pesapal',
+      merchantAccountRef: 'DEMO-PESAPAL-MERCHANT-0001 (demo, not a real account)',
+      merchantStatus: 'verified',
+      merchantVerifiedBy: adminUserId,
+      merchantVerifiedAt: new Date(),
+      bankName: 'DEMO Bank (not a real bank)',
+      bankAccountName: 'IsanoMed Demo Clinic (DEMO)',
+      bankAccountNumber: 'DEMO-0000000001',
+      bankBranch: 'Demo branch, Kigali',
+    })
+    .where(and(eq(facilities.facilityId, facilityId), isNull(facilities.merchantAccountRef), isNull(facilities.bankAccountNumber)));
+
+  // Sample history with doctor@demo only on the first run, so repeated runs do not pile up appointments.
+  // The check is for THIS doctor: the DOC-3/DOC-4 bookings above (other doctors) must not make a fresh
+  // database skip it.
+  const [anyAppointment] = await db
+    .select({ id: appointments.appointmentId })
+    .from(appointments)
+    .where(and(eq(appointments.patientId, patientUserId), eq(appointments.doctorId, doctorId)))
+    .limit(1);
   if (!anyAppointment) {
     const [past] = await db
       .insert(appointments)
       .values({
         patientId: patientUserId,
         doctorId,
+        facilityId,
         appointmentType: 'consultation',
         appointmentStatus: 'completed',
         scheduledDate: kigaliDate(-3),
@@ -398,12 +424,24 @@ const create = async (): Promise<void> => {
         consultationFee: '5000.00',
       })
       .returning();
-    const [consultation] = await db
-      .insert(consultations)
-      .values({ appointmentId: past.appointmentId, patientId: patientUserId, doctorId, finalNotes: 'Demo consultation: routine check-up, no concerns.' })
-      .returning();
+
+    // EMR-1..7: a consultation filled in and signed by doctor@demo through the same service the portal uses
+    // (sealed snapshot, licence number). Made-up demo content.
+    const doctorActor = { userId: doctorUserId, userType: 'doctor' as const };
+    const started = await startConsultation(doctorActor, past.appointmentId);
+    await saveDraft(doctorActor, started.consultationId, {
+      chiefComplaints: [{ complaint: 'Demo: routine check-up', duration: '1 day' }],
+      vitals: { notTakenReason: 'Demo data: vital signs not recorded' },
+      examNotDoneReason: 'Demo data: examination not recorded',
+      allergyStatus: 'none_known',
+      probableDiagnoses: ['Demo: routine check-up'],
+      finalDiagnoses: ['Demo: routine check-up, no concerns'],
+      plan: { advice: 'Demo consultation: keep recording blood pressure in IsanoMed and bring questions to the next visit.' },
+    });
+    await signConsultation(doctorActor, started.consultationId, { password: DEMO_PASSWORD });
+
     await db.insert(invoices).values({
-      consultationId: consultation.consultationId,
+      consultationId: started.consultationId,
       patientId: patientUserId,
       doctorId,
       invoiceNumber: `DEMO-${Date.now().toString().slice(-8)}`,
@@ -431,12 +469,30 @@ const create = async (): Promise<void> => {
     await db.insert(appointments).values({
       patientId: patientUserId,
       doctorId,
+      facilityId,
       appointmentType: 'telemedicine',
       appointmentStatus: 'confirmed',
       scheduledDate: kigaliDate(1),
       scheduledTime: '10:00:00',
       consultationFee: '5000.00',
     });
+  }
+
+  // LAB03: one demo lab order from doctor@demo to the demo laboratory, so the lab screens have something to show.
+  const [labOrder] = await db
+    .select({ id: labOrders.orderId })
+    .from(labOrders)
+    .where(and(eq(labOrders.patientUserId, patientUserId), eq(labOrders.facilityId, laboratoryId), eq(labOrders.orderedBy, doctorUserId)))
+    .limit(1);
+  if (!labOrder) {
+    const [test] = await db.select().from(labTests).where(and(eq(labTests.facilityId, laboratoryId), eq(labTests.code, 'FBC'))).limit(1);
+    if (test) {
+      const [order] = await db
+        .insert(labOrders)
+        .values({ facilityId: laboratoryId, patientUserId, orderedBy: doctorUserId, priority: 'routine', clinicalNote: 'Demo order (made-up): routine check.' })
+        .returning({ id: labOrders.orderId });
+      await db.insert(labOrderItems).values({ orderId: order.id, testId: test.testId, testCode: test.code, testName: test.name, specimenType: test.specimenType });
+    }
   }
 
   console.log('Demo accounts ready (password for all: see DEMO_PASSWORD in src/db/demo-accounts.ts):');

@@ -25,6 +25,7 @@ import {
   getFacilityOrThrow,
 } from './facility-access.service';
 import { notifyUsers } from './facility-notification.service';
+import { billingStatusFor, type BillingStatus } from './booking-billing.service';
 import { kigaliToday } from './facility-registry.service';
 import { AuthorizationError, ConflictError, NotFoundError, ValidationError } from '../utils/errors';
 
@@ -49,7 +50,9 @@ export const listFacilityAppointments = async (
   facilityId: string,
   filters: { from?: string; to?: string; status?: AppointmentStatus; departmentId?: string; doctorId?: string },
 ) => {
-  await assertFacilityRole(actor, facilityId, ['facility_admin', 'receptionist', 'nurse']);
+  const access = await assertFacilityRole(actor, facilityId, ['facility_admin', 'receptionist', 'nurse']);
+  // Booking and payment status is for the front desk and the facility admin (and platform admins), not nurses.
+  const seesBilling = !access.actorMembership || access.actorMembership.role !== 'nurse';
   const from = filters.from ?? kigaliToday();
   const to = filters.to ?? from;
   const rows = await db
@@ -94,6 +97,8 @@ export const listFacilityAppointments = async (
     ))
     .orderBy(asc(appointments.scheduledDate), asc(appointments.scheduledTime))
     .limit(500);
+  // One query for the whole page instead of one request per row (payer, booking fee, transfer, clinic invoice).
+  const billing = seesBilling ? await billingStatusFor(rows.map((r) => r.appointmentId)) : new Map<string, BillingStatus>();
   return rows.map((r) => ({
     appointmentId: r.appointmentId,
     scheduledDate: r.scheduledDate,
@@ -107,6 +112,7 @@ export const listFacilityAppointments = async (
     service: r.serviceId ? { serviceId: r.serviceId, name: r.serviceName } : null,
     department: r.departmentId ? { departmentId: r.departmentId, name: r.departmentName } : null,
     queue: r.queueEntryId ? { entryId: r.queueEntryId, status: r.queueStatus, checkedInAt: r.checkedInAt } : null,
+    billing: billing.get(r.appointmentId) ?? null,
   }));
 };
 

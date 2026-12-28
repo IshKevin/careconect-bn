@@ -17,6 +17,10 @@ import { nameOf } from './professional.service';
 
 // CL20: safety events and clinical overrides, for review by authorized staff (admins). Events are
 // read from the records where they happen, so none can be missed; a review is stored once per event.
+// Owner decision (28 Dec 2026): the platform admin sees actions, never health content. A summary therefore
+// says what happened (kind of event, who, when, record id) and never copies the clinical free text (cancel
+// reasons, amendment reasons, AI feedback comments, escalation reasons, referral notes, emergency outcome or
+// level). That text stays in the clinical record for the clinicians who may read it.
 
 export interface SafetyEvent {
   eventType: SafetyEventType;
@@ -37,7 +41,7 @@ export const collectEvents = async (): Promise<SafetyEvent[]> => {
       eventRef: c.caseId,
       patientUserId: c.patientUserId,
       at: c.closedAt!,
-      summary: `${c.level} emergency ${c.status === 'cancelled' ? `cancelled by the patient (${c.cancelReason})` : `closed: ${c.outcome}`}`,
+      summary: c.status === 'cancelled' ? 'Emergency cancelled by the patient' : 'Emergency closed',
       actorUserId: c.closedBy,
     });
   }
@@ -55,21 +59,21 @@ export const collectEvents = async (): Promise<SafetyEvent[]> => {
       eventRef: f.feedbackId,
       patientUserId,
       at: f.createdAt,
-      summary: `AI ${capability} ${f.action}${f.comment ? `: ${f.comment}` : ''}`,
+      summary: `AI ${String(capability).replace(/_/g, ' ')} ${f.action} by a clinician${f.comment ? ' (with a comment in the clinical record)' : ''}`,
       actorUserId: f.clinicianUserId,
     });
   }
   for (const a of await db.select().from(clinicalAssessments).where(isNotNull(clinicalAssessments.supersedes)).orderBy(desc(clinicalAssessments.createdAt)).limit(LIMIT)) {
-    out.push({ eventType: 'assessment_amended', eventRef: a.assessmentId, patientUserId: a.patientUserId, at: a.createdAt, summary: `Assessment amended: ${a.amendmentReason}`, actorUserId: a.authorUserId });
+    out.push({ eventType: 'assessment_amended', eventRef: a.assessmentId, patientUserId: a.patientUserId, at: a.createdAt, summary: 'Assessment amended (reason kept in the clinical record)', actorUserId: a.authorUserId });
   }
   for (const p of await db.select().from(prescriptions).where(and(eq(prescriptions.status, 'cancelled'), isNotNull(prescriptions.signedAt))).orderBy(desc(prescriptions.cancelledAt)).limit(LIMIT)) {
-    out.push({ eventType: 'prescription_cancelled', eventRef: p.prescriptionId, patientUserId: p.patientUserId, at: p.cancelledAt!, summary: `Signed prescription cancelled: ${p.cancelReason}`, actorUserId: p.cancelledBy });
+    out.push({ eventType: 'prescription_cancelled', eventRef: p.prescriptionId, patientUserId: p.patientUserId, at: p.cancelledAt!, summary: 'Signed prescription cancelled (reason kept in the clinical record)', actorUserId: p.cancelledBy });
   }
   for (const e of await db.select().from(clinicalCaseEvents).where(eq(clinicalCaseEvents.type, 'escalated')).orderBy(desc(clinicalCaseEvents.createdAt)).limit(LIMIT)) {
-    out.push({ eventType: 'case_escalated', eventRef: e.eventId, patientUserId: null, at: e.createdAt, summary: `Case escalated: ${String(e.data.reason ?? '')}`, actorUserId: e.actorUserId });
+    out.push({ eventType: 'case_escalated', eventRef: e.eventId, patientUserId: null, at: e.createdAt, summary: 'Case escalated (reason kept in the clinical record)', actorUserId: e.actorUserId });
   }
   for (const r of await db.select().from(referrals).where(eq(referrals.status, 'declined')).orderBy(desc(referrals.respondedAt)).limit(LIMIT)) {
-    out.push({ eventType: 'referral_declined', eventRef: r.referralId, patientUserId: r.patientUserId, at: r.respondedAt ?? r.updatedAt, summary: `Referral declined: ${r.responseNote}`, actorUserId: r.respondedBy });
+    out.push({ eventType: 'referral_declined', eventRef: r.referralId, patientUserId: r.patientUserId, at: r.respondedAt ?? r.updatedAt, summary: 'Referral declined (note kept in the clinical record)', actorUserId: r.respondedBy });
   }
   return out.sort((a, b) => b.at.getTime() - a.at.getTime());
 };

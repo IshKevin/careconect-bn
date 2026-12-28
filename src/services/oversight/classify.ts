@@ -213,7 +213,7 @@ export const outcomeOf = (details: Record<string, unknown>): OversightOutcome =>
   return 'success';
 };
 
-/** Which app the request came from. Recorded at write time from Origin and User-Agent (appFromRequest). */
+/** Which app the request came from. Recorded at write time from the X-IsanoMed-App header, Origin and User-Agent (appFromHeaders). */
 export const appOf = (details: Record<string, unknown>, action = ''): OversightApp => {
   const app = details.app;
   if (typeof app === 'string' && (OVERSIGHT_APPS as readonly string[]).includes(app)) return app as OversightApp;
@@ -237,8 +237,17 @@ const HOST_APPS: [RegExp, OversightApp][] = [
   [/^admin\./, 'admin_portal'],
 ];
 
-/** From the request's Origin (or Referer) and User-Agent. No origin and a native client means the mobile app. */
-export const appFromHeaders = (origin: string | undefined, userAgent: string | undefined): OversightApp | undefined => {
+/** Apps that name themselves with the X-IsanoMed-App header (each client sends it on every API call). */
+export const APP_HEADER = 'X-IsanoMed-App';
+const CLIENT_APPS: readonly OversightApp[] = ['patient_web', 'mobile', 'clinical_portal', 'facility_portal', 'admin_portal', 'data_portal'];
+
+/**
+ * Which app sent the request: the X-IsanoMed-App header when it names a known client app, else the
+ * Origin (or Referer) and User-Agent. No origin and a native client means the mobile app.
+ */
+export const appFromHeaders = (origin: string | undefined, userAgent: string | undefined, appHeader?: string | undefined): OversightApp | undefined => {
+  const named = appHeader?.trim().toLowerCase();
+  if (named && (CLIENT_APPS as readonly string[]).includes(named)) return named as OversightApp;
   if (origin) {
     try {
       const url = new URL(origin);

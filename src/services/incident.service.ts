@@ -163,13 +163,15 @@ export const getIncident = async (actor: Actor, incidentId: string) => {
   const [incident] = await db.select().from(safetyIncidents).where(eq(safetyIncidents.incidentId, incidentId)).limit(1);
   if (!incident) throw new NotFoundError('Incident');
   const events = await db.select().from(safetyIncidentEvents).where(eq(safetyIncidentEvents.incidentId, incidentId)).orderBy(asc(safetyIncidentEvents.createdAt));
-  const ids = [...new Set([incident.ownerUserId, incident.reportedBy, incident.patientUserId, ...events.map((e) => e.actorUserId)].filter(Boolean))] as string[];
+  const ids = [...new Set([incident.ownerUserId, incident.reportedBy, ...events.map((e) => e.actorUserId)].filter(Boolean))] as string[];
   const names = new Map((await db.select({ id: userProfiles.userId, f: userProfiles.firstName, l: userProfiles.lastName }).from(userProfiles).where(inArray(userProfiles.userId, ids))).map((p) => [p.id, `${p.f ?? ''} ${p.l ?? ''}`.trim()]));
   return {
     ...incident,
     ownerName: incident.ownerUserId ? names.get(incident.ownerUserId) ?? null : null,
     reportedByName: incident.reportedBy ? names.get(incident.reportedBy) ?? null : null,
-    patientName: incident.patientUserId ? names.get(incident.patientUserId) ?? null : null,
+    // Owner decision (28 Dec 2026): the platform admin sees no health content. The report's free text may
+    // describe care, so the patient is shown by account id only, never by name, beside it.
+    patientName: null,
     events: events.map((e) => ({ ...e, actorName: e.actorUserId ? names.get(e.actorUserId) ?? null : null })),
   };
 };

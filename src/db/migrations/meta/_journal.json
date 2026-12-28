@@ -274,6 +274,13 @@
       "when": 1800300000000,
       "tag": "0038_owner_oversight",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1800400000000,
+      "tag": "0039_direct_booking_clinic",
+      "breakpoints": true
     }
   ]
 }

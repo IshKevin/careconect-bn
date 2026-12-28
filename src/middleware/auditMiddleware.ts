@@ -1,7 +1,7 @@
 import { Request, RequestHandler } from 'express';
 import { logger } from '../config/logger';
 import { finishAuditEvent, recordAuditEvent } from '../services/audit.service';
-import { appFromHeaders } from '../services/oversight/classify';
+import { APP_HEADER, appFromHeaders } from '../services/oversight/classify';
 
 // Place after the route's own auth checks, so req.user and req.params are known.
 // The event is written before the handler runs (if that fails, the request fails: no unaudited
@@ -45,9 +45,9 @@ const auditRequest = (options: { includeReads: boolean }): RequestHandler => (re
   }).catch(next);
 };
 
-/** Owner oversight: the app (from Origin/Referer and User-Agent) and the facility named in the route. */
+/** Owner oversight: the app (X-IsanoMed-App header, else Origin/Referer and User-Agent) and the facility named in the route. */
 export const auditContext = (req: Request): { app?: string; facilityId?: string } => {
-  const app = appFromHeaders(req.get?.('Origin') ?? req.get?.('Referer'), req.get?.('User-Agent'));
+  const app = appFromHeaders(req.get?.('Origin') ?? req.get?.('Referer'), req.get?.('User-Agent'), req.get?.(APP_HEADER));
   const facilityId = typeof req.params?.facilityId === 'string' ? req.params.facilityId : undefined;
   return { ...(app ? { app } : {}), ...(facilityId ? { facilityId } : {}) };
 };

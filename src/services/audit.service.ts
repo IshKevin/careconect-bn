@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, lt, sql, type SQL } from 'drizzle-orm';
 import { db } from '../config/database';
 import { auditLogs } from '../db/schemas/audit-logs';
+import { withContextApp } from '../utils/request-context';
 
 export interface AuditLogQuery {
   page?: unknown;
@@ -49,7 +50,7 @@ export const recordAuditEvent = async (input: AuditEventInput) => {
       userId: input.userId,
       action: input.action,
       ipAddress: input.ipAddress,
-      details: { ...input.details, outcome: 'in_progress' },
+      details: withContextApp({ ...input.details, outcome: 'in_progress' }),
     })
     .returning({ logId: auditLogs.logId });
 

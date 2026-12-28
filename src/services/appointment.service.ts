@@ -127,7 +127,10 @@ export class AppointmentService {
       scheduledDate,
       scheduledTime,
       consultationFee: facilityContext ? facilityContext.service.price : doctor[0].doctors.consultationFee,
-      facilityId: facilityContext?.service.facilityId ?? null,
+      // The clinic the visit belongs to: the booked service's facility, else (direct booking) the doctor's
+      // facility at booking time. Billing (clinicOf) and the permission engine use the same rule, and stamping it
+      // keeps the visit at that clinic if the doctor later moves.
+      facilityId: facilityContext?.service.facilityId ?? doctor[0].doctors.facilityId ?? null,
       serviceId: facilityContext?.service.serviceId ?? null,
       createdAt: new Date(),
       updatedAt: new Date(),

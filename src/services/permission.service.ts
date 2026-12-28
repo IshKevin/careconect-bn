@@ -3,6 +3,7 @@ import { db } from '../config/database';
 import { auditLogs } from '../db/schemas';
 import { logger } from '../config/logger';
 import { AuthorizationError } from '../utils/errors';
+import { withContextApp } from '../utils/request-context';
 import { hasVerifiedLicence, professionalStatus } from './professional.service';
 
 // ---------------------------------------------------------------------------------------------------
@@ -338,7 +339,7 @@ export const logAccess = async (actor: PermissionActor, decision: Decision, extr
     await db.insert(auditLogs).values({
       userId: actor.userId,
       action: decision.allowed ? `access.${decision.action}` : 'access.denied',
-      details: {
+      details: withContextApp({
         actorRole: actor.userType,
         subjectUserId: decision.patientUserId,
         permission: decision.action,
@@ -346,7 +347,7 @@ export const logAccess = async (actor: PermissionActor, decision: Decision, extr
         outcome: decision.allowed ? 'success' : 'denied',
         ...(decision.allowed ? {} : { reason: decision.reason }),
         ...extra,
-      },
+      }),
     });
   } catch (error) {
     logger.error('Failed to write access log', { error: error instanceof Error ? error.message : String(error) });
