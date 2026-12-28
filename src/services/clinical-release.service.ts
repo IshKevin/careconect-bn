@@ -83,6 +83,8 @@ const slots = (): ContentSlot[] => {
     rule('trendRules', 'Reading trend rules (care team review)', c.trendRules),
     simple('sensorAlertConfig', 'Sensor alert detector settings (exploration)', c.sensorAlertConfig, 'clinical-content'),
     simple('documentExtractionList', 'What AI may extract from documents', c.documentExtractionList, 'clinical-content'),
+    simple('treatmentProtocols', 'Treatment protocols (the engine proposes, a doctor signs)', c.treatmentProtocols, 'clinical-content'),
+    simple('screeningProgrammes', 'Screening programme templates', c.screeningProgrammes, 'clinical-content'),
   ];
 };
 

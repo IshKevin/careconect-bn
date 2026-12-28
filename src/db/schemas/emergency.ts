@@ -11,7 +11,7 @@ export const CASE_STATUSES = ['open', 'acknowledged', 'escalated', 'resolved', '
 export type CaseStatus = (typeof CASE_STATUSES)[number];
 export const OPEN_CASE_STATUSES: CaseStatus[] = ['open', 'acknowledged', 'escalated'];
 
-export const SIGNAL_SOURCES = ['sos', 'intake', 'checkin', 'measurement', 'crisis', 'sensor', 'isano'] as const;
+export const SIGNAL_SOURCES = ['sos', 'intake', 'checkin', 'measurement', 'crisis', 'sensor', 'isano', 'screening'] as const;
 export type SignalSource = (typeof SIGNAL_SOURCES)[number];
 
 export interface CaseLocation {

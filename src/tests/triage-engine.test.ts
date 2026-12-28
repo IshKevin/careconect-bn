@@ -21,6 +21,11 @@ describe('vendored triage engine', () => {
     expect(readFileSync(VENDORED, 'utf8') === readFileSync(upstreamFile, 'utf8')).toBe(true);
   });
 
+  // The treatment-protocol matcher and screening-programme scorer (the engine shown as AI).
+  (upstreamThere ? it : it.skip)('protocols.ts matches isanomed-triage exactly (re-copy it: see src/triage/README.md)', () => {
+    expect(readFileSync(join(__dirname, '..', 'triage', 'protocols.ts'), 'utf8') === readFileSync(join(UPSTREAM, 'generated', 'typescript', 'protocols.ts'), 'utf8')).toBe(true);
+  });
+
   it('uses the same triage levels, in the same order, as the database', () => {
     expect([...ENGINE_LEVELS]).toEqual([...TRIAGE_LEVELS]);
   });

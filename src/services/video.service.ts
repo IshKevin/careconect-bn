@@ -25,7 +25,10 @@ export interface JoinRequester {
 
 export interface VideoJoinPayload {
   typ: 'video';
-  appointmentId: string;
+  /** The appointment of the call, or null for a screening visit. */
+  appointmentId: string | null;
+  /** The screening visit of the call (live video screening queue), when it is not an appointment. */
+  screeningVisitId?: string | null;
   userId: string;
   role: 'doctor' | 'patient';
   displayName: string;
@@ -55,7 +58,46 @@ export const turnCredentials = (userId: string, expUnix: number, secret: string)
   return { username, credential };
 };
 
+/** Signalling room of a call: appointments and screening visits never share one. */
+export const videoRoomOf = (claims: Pick<VideoJoinPayload, 'appointmentId' | 'screeningVisitId'>): string | null =>
+  claims.appointmentId ? `video:${claims.appointmentId}` : claims.screeningVisitId ? `video:screening:${claims.screeningVisitId}` : null;
+
+export interface JoinScreeningResult {
+  screeningVisitId: string;
+  appointmentId: null;
+  joinToken: string;
+  iceServers: IceServer[];
+  expiresAt: string;
+  isOwner: boolean;
+}
+
+/** How long a screening call's join token lasts. */
+export const SCREENING_CALL_MINUTES = 60;
+
+const iceServersFor = (userId: string, expUnix: number, secret: string): IceServer[] => {
+  const turn = turnCredentials(userId, expUnix, secret);
+  return [
+    ...(config.video.stunUrls.length > 0 ? [{ urls: config.video.stunUrls }] : []),
+    ...(config.video.turnUrls.length > 0 ? [{ urls: config.video.turnUrls, username: turn.username, credential: turn.credential }] : []),
+  ];
+};
+
 export class VideoService {
+  /**
+   * A screening visit's call (the caller has already checked that the visit is in a call and that the
+   * requester is its patient or the doctor who took it). Same tokens and signalling as appointments.
+   */
+  issueScreeningJoin(visitId: string, requester: JoinRequester, role: 'doctor' | 'patient', displayName: string, startedAt: Date): JoinScreeningResult {
+    const secret = config.video.turnSecret;
+    if (!secret) throw new ExternalServiceError('Video', 'not configured: VIDEO_TURN_SECRET is missing');
+    const closesMs = startedAt.getTime() + SCREENING_CALL_MINUTES * 60_000;
+    if (Date.now() > closesMs) throw new AuthorizationError('This screening call has ended');
+    const expUnix = Math.floor(closesMs / 1000);
+    const payload: VideoJoinPayload = { typ: 'video', appointmentId: null, screeningVisitId: visitId, userId: requester.userId, role, displayName };
+    const joinToken = jwt.sign({ ...payload, exp: expUnix }, config.jwt.secret, { algorithm: 'HS256', issuer: config.jwt.issuer, audience: VIDEO_TOKEN_AUDIENCE });
+    return { screeningVisitId: visitId, appointmentId: null, joinToken, iceServers: iceServersFor(requester.userId, expUnix, secret), expiresAt: new Date(closesMs).toISOString(), isOwner: role === 'doctor' };
+  }
+
   /** Checks the join rules and returns a signed join token plus ICE servers. */
   async joinConsultation(appointmentId: string, requester: JoinRequester): Promise<JoinConsultationResult> {
     const [row] = await db

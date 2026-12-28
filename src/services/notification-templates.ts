@@ -230,6 +230,53 @@ const list: NotificationTemplate[] = [
     },
   },
   {
+    // Online screening: a doctor took the patient's place in the video queue and the call is open.
+    name: 'screening-visit-ready',
+    category: 'care',
+    urgency: 'urgent',
+    channels: ['push'],
+    publicFields: [],
+    text: {
+      en: { inApp: { title: 'A doctor is ready for your video call', body: 'Open IsanoMed now to join the call.' }, push: { title: 'IsanoMed', body: 'Your call is ready. Open IsanoMed to join.' } },
+    },
+  },
+  {
+    // Online screening: the doctor recorded the outcome of the video call. Details only in the app.
+    name: 'screening-visit-outcome',
+    category: 'care',
+    urgency: 'normal',
+    channels: ['push'],
+    publicFields: [],
+    text: {
+      en: { inApp: { title: 'Your video check is finished', body: 'Open IsanoMed to see what the doctor said and what to do next.' }, push: GENERIC_PUSH },
+    },
+  },
+  {
+    // Review queue: a doctor confirmed or corrected the engine's screening result. Details only in the app.
+    name: 'screening-review-outcome',
+    category: 'care',
+    urgency: 'normal',
+    channels: ['push'],
+    publicFields: [],
+    text: {
+      en: { inApp: { title: 'A doctor checked your screening result', body: 'Open IsanoMed to see the doctor’s answer.' }, push: GENERIC_PUSH },
+    },
+  },
+  {
+    // Review queue: a screening result needs a doctor (programme answers or an Isano session).
+    name: 'screening-review-new',
+    category: 'operations',
+    urgency: 'normal',
+    channels: ['push'],
+    publicFields: [],
+    text: {
+      en: {
+        inApp: { title: 'Screening result to review', body: 'A screening result needs a doctor’s review. Open the review queue to see it.' },
+        push: { title: 'IsanoMed', body: 'You have a new work update. Open IsanoMed to see it.' },
+      },
+    },
+  },
+  {
     name: 'emergency-contact-alert',
     category: 'emergency',
     urgency: 'urgent',
@@ -430,6 +477,28 @@ const TRANSLATIONS: Record<string, { rw: Texts; fr: Texts }> = {
     fr: {
       inApp: { title: 'Signe d’alerte dans une session Isano', body: 'Un patient que vous suivez a décrit un possible signe d’alerte à Isano. On lui a dit d’appeler le numéro d’urgence et un dossier d’urgence a été ouvert.' },
       push: { title: 'IsanoMed', body: 'Vous avez une information de travail urgente. Ouvrez IsanoMed pour la voir.' },
+    },
+  },
+  'screening-visit-ready': {
+    rw: { inApp: { title: 'Muganga yiteguye ikiganiro cya videwo', body: 'Fungura IsanoMed nonaha winjire mu kiganiro.' }, push: { title: 'IsanoMed', body: 'Ikiganiro cyawe kiteguye. Fungura IsanoMed winjiremo.' } },
+    fr: { inApp: { title: 'Un médecin est prêt pour votre appel vidéo', body: 'Ouvrez IsanoMed maintenant pour rejoindre l’appel.' }, push: { title: 'IsanoMed', body: 'Votre appel est prêt. Ouvrez IsanoMed pour le rejoindre.' } },
+  },
+  'screening-visit-outcome': {
+    rw: { inApp: { title: 'Isuzuma ryawe kuri videwo ryarangiye', body: 'Fungura IsanoMed urebe icyo muganga yavuze n’icyo ukwiye gukora.' }, push: PUSH_GENERIC_RW },
+    fr: { inApp: { title: 'Votre consultation vidéo est terminée', body: 'Ouvrez IsanoMed pour voir ce que le médecin a dit et la suite à donner.' }, push: PUSH_GENERIC_FR },
+  },
+  'screening-review-outcome': {
+    rw: { inApp: { title: 'Muganga yarebye igisubizo cy’isuzuma ryawe', body: 'Fungura IsanoMed urebe igisubizo cya muganga.' }, push: PUSH_GENERIC_RW },
+    fr: { inApp: { title: 'Un médecin a vérifié votre résultat de dépistage', body: 'Ouvrez IsanoMed pour voir la réponse du médecin.' }, push: PUSH_GENERIC_FR },
+  },
+  'screening-review-new': {
+    rw: {
+      inApp: { title: 'Igisubizo cy’isuzuma gikeneye kurebwa', body: 'Igisubizo cy’isuzuma gikeneye kurebwa na muganga. Fungura urutonde rwo gusuzuma ukirebe.' },
+      push: { title: 'IsanoMed', body: 'Ufite amakuru mashya y’akazi. Fungura IsanoMed uyarebe.' },
+    },
+    fr: {
+      inApp: { title: 'Résultat de dépistage à examiner', body: 'Un résultat de dépistage doit être examiné par un médecin. Ouvrez la file d’examen pour le voir.' },
+      push: { title: 'IsanoMed', body: 'Vous avez une nouvelle information de travail. Ouvrez IsanoMed pour la voir.' },
     },
   },
   'emergency-contact-alert': {

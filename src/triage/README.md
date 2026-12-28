@@ -6,7 +6,12 @@ in `isanomed-triage`, run its `npm run build`, then copy it again from the folde
 
 ```sh
 cp isanomed-triage/generated/typescript/engine.ts careconect-bn/src/triage/engine.ts
+cp isanomed-triage/generated/typescript/protocols.ts careconect-bn/src/triage/protocols.ts
 ```
+
+`protocols.ts` is the treatment-protocol matcher and screening-programme scorer (the deterministic
+"engine" the apps label as AI). `src/services/engine.service.ts` loads the protocol and programme
+content from `isanomed-clinical` and builds the facts it matches.
 
 `src/services/rules-engine.service.ts` wraps it: it loads and checks rule files from
 `isanomed-clinical` and keeps the API the rest of the backend uses.

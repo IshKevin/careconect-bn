@@ -3,6 +3,7 @@ import { users } from './users';
 import { clinicalTasks, prescriptions } from './clinical';
 import { aiRuns } from './intake';
 import { storedFiles } from './files';
+import type { ProtocolProposal } from '../../triage/protocols';
 
 // Isano, the patient's AI health companion. See migration 0032_isano_companion.sql.
 //  - isano_sessions / isano_messages: one conversation and its messages. Every patient message is
@@ -96,6 +97,17 @@ export type TreatmentRequestStatus = (typeof TREATMENT_REQUEST_STATUSES)[number]
 export const OPEN_TREATMENT_REQUEST_STATUSES: TreatmentRequestStatus[] = ['pending', 'in_review', 'waiting_for_patient'];
 export type TreatmentDecisionKind = 'prescribed' | 'visit_booked' | 'declined';
 
+/** What the protocol engine proposed for a request (doctor-facing; never shown to the patient). */
+export interface StoredProposal extends ProtocolProposal {
+  /** True while the protocol content is a draft (not approved by a clinical safety owner). */
+  draft: boolean;
+  at: string;
+  /** The facts the engine matched, for the doctor to check. */
+  facts: { symptoms: string[]; durationDays: number | null; ageYears: number | null; sex: string; pregnant: boolean | null; redFlag: boolean; abnormalReadings: string[] };
+  /** Medication safety findings for the proposed medicines (allergies, current medicines). */
+  medicineChecks: Array<{ medicineCode: string; severity: 'serious' | 'caution'; message: string }>;
+}
+
 export const treatmentRequests = pgTable(
   'treatment_requests',
   {
@@ -115,6 +127,8 @@ export const treatmentRequests = pgTable(
     prescriptionId: uuid('prescription_id').references(() => prescriptions.prescriptionId),
     decidedBy: uuid('decided_by').references(() => users.userId),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
+    proposal: jsonb('proposal').$type<StoredProposal>(),
+    proposalOutcome: varchar('proposal_outcome', { length: 10 }).$type<'accepted' | 'changed'>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

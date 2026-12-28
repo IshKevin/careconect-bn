@@ -14,6 +14,7 @@ import {
   patientConsents,
   patientMeasurements,
   patients,
+  treatmentRequests,
   ISANO_ACTIONS,
   type IsanoAction,
   type IsanoLanguage,
@@ -695,7 +696,33 @@ export const endSession = async (patientUserId: string, sessionId: string) => {
     .set({ status: 'ended', endedAt: new Date(), summary, summaryRunId: runId, pendingQuestionId: null, updatedAt: new Date() })
     .where(and(eq(isanoSessions.sessionId, sessionId), eq(isanoSessions.status, 'active')))
     .returning();
+  if (ended) void reviewIfEngineFlags(ended, rows);
   return presentSession(ended ?? (await ownSession(patientUserId, sessionId)));
+};
+
+/**
+ * When a session ends without a red flag (those take the emergency path) and without a treatment
+ * request (a doctor sees those anyway), the engine looks at what the patient said. If it would send
+ * them to a doctor because something rules a protocol out, or it finds an emergency pattern, the
+ * session goes to the doctors' review queue. Never fails the patient's request.
+ */
+const reviewIfEngineFlags = async (s: IsanoSessionRow, rows: IsanoMessageRow[]) => {
+  try {
+    if (s.redFlag || !rows.some((m) => m.role === 'patient')) return;
+    const [req] = await db.select({ id: treatmentRequests.requestId }).from(treatmentRequests).where(eq(treatmentRequests.sessionId, s.sessionId)).limit(1);
+    if (req) return;
+    // Imported here: these services import this one.
+    const { wordsOf } = await import('./treatment-request.service');
+    const { proposeTreatment, assessmentOf } = await import('./engine.service');
+    const { createReview } = await import('./screening-review.service');
+    const proposal = await proposeTreatment(s.patientUserId, wordsOf(rows, [], false), s.language);
+    if (!proposal || !proposal.facts.symptoms.length) return;
+    const excluded = proposal.outcome === 'visit' && proposal.exclusionsChecked.some((c) => c.hit);
+    if (proposal.outcome !== 'emergency' && !excluded) return;
+    await createReview({ patientUserId: s.patientUserId, source: 'isano', sessionId: s.sessionId, urgent: proposal.outcome === 'emergency', engineResult: assessmentOf(proposal) });
+  } catch (err) {
+    logger.warn('Isano: engine review check failed', { sessionId: s.sessionId, error: err instanceof Error ? err.message : String(err) });
+  }
 };
 
 // ---------------------------------------------------------------------------------------------

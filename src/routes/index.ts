@@ -40,6 +40,7 @@ import { clinicalSupportRouter, contentAdminRouter, patientSupportRouter } from 
 import { clinicalSignalsRouter, documentSignalsRouter, patientSignalsRouter } from './health-signals.router';
 import { dataCollectionAdminRouter, myDataRouter } from './data-insights.router';
 import { clinicalIsanoRouter, patientIsanoRouter } from './isano.router';
+import { clinicalScreeningRouter, patientScreeningRouter, screeningLinkRouter } from './screening.router';
 
 const router = Router();
 
@@ -56,6 +57,9 @@ router.use(`/api/${config.apiVersion}`, documentSignalsRouter);
 // Isano companion (fixed paths, no catch-all parameters).
 router.use(`/api/${config.apiVersion}/patient`, patientIsanoRouter);
 router.use(`/api/${config.apiVersion}/clinical`, clinicalIsanoRouter);
+router.use(`/api/${config.apiVersion}/patient`, patientScreeningRouter);
+router.use(`/api/${config.apiVersion}/clinical`, clinicalScreeningRouter);
+router.use(`/api/${config.apiVersion}/screening-link`, authRateLimit, screeningLinkRouter);
 router.use(`/api/${config.apiVersion}/patient`, myDataRouter);
 router.use(`/api/${config.apiVersion}/admin`, dataCollectionAdminRouter);
 router.use(`/api/${config.apiVersion}/patient`, patientRouter);

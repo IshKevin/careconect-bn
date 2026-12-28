@@ -16,6 +16,7 @@ import {
   myRequest,
   myRequests,
   prescribeForRequest,
+  refreshProposalForDoctor,
   replyToDoctor,
   requestDetail,
   requestPatient,
@@ -176,4 +177,11 @@ clinicalIsanoRouter.post(
   requestSubject,
   auditActivity,
   wrap((req) => declineRequest(actor(req), id(req, 'requestId'), (parse(z.object({ reason: text(1000) }).strict(), req.body) as { reason: string }).reason)),
+);
+clinicalIsanoRouter.post(
+  '/treatment-requests/:requestId/proposal/refresh',
+  ...doctorOnly,
+  requestSubject,
+  auditActivity,
+  wrap((req) => refreshProposalForDoctor(actor(req), id(req, 'requestId'))),
 );

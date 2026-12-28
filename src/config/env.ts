@@ -165,6 +165,9 @@ const envSchema = z.object({
   // screen photo the AI may read (isanomed-clinical/clinical-content, DRAFT).
   ISANO_COMPANION_CONTENT: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/).default('isano-companion@0.1.0'),
   READING_PHOTO_CONTENT: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/).default('reading-photo@0.1.0'),
+  // The engine (shown as AI): treatment protocols and screening programme templates (DRAFT).
+  TREATMENT_PROTOCOLS_CONTENT: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/).default('treatment-protocols@0.1.0'),
+  SCREENING_PROGRAMMES_CONTENT: z.string().regex(/^[a-z0-9-]+@\d+\.\d+\.\d+$/).default('screening-programmes@0.1.0'),
   // EM13: how often unacknowledged emergency alerts are checked for escalation (0 turns it off).
   ESCALATION_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(60),
   // AD13: how often the alert worker runs the service checks (0 turns it off).
@@ -394,6 +397,8 @@ export const config = {
     documentExtractionList: envVars.DOCUMENT_EXTRACTION_LIST,
     isanoCompanion: envVars.ISANO_COMPANION_CONTENT,
     readingPhoto: envVars.READING_PHOTO_CONTENT,
+    treatmentProtocols: envVars.TREATMENT_PROTOCOLS_CONTENT,
+    screeningProgrammes: envVars.SCREENING_PROGRAMMES_CONTENT,
   },
   devices: {
     approvedIntegrations: (envVars.APPROVED_DEVICE_INTEGRATIONS ?? (envVars.NODE_ENV === 'production' ? '' : 'health_connect'))
