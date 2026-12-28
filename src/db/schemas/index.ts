@@ -285,3 +285,4 @@ export * from './screening';
 export * from './access';
 export * from './emr';
 export * from './booking-billing';
+export * from './oversight';

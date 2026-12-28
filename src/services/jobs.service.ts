@@ -3,6 +3,7 @@ import IORedis from 'ioredis';
 import { config } from '../config/env';
 import { logger } from '../config/logger';
 import { beat, registerWorker } from './worker-heartbeat';
+import { finishAuditEvent, recordAuditEvent } from './audit.service';
 import { NotFoundError, ValidationError } from '../utils/errors';
 
 /**
@@ -58,6 +59,21 @@ export const defineRecurring = (name: string, everyMs: number, run: () => Promis
   if (started) void scheduleRecurring(recurringJobs.get(name)!);
 };
 
+// Owner oversight: a failed job is written to the audit trail (job name only; the error text can quote
+// data, so it stays in the logs). At most one row per job per JOB_FAILURE_AUDIT_GAP_MS.
+const JOB_FAILURE_AUDIT_GAP_MS = 10 * 60_000;
+const lastJobFailureAudit = new Map<string, number>();
+const auditJobFailure = (name: string) => {
+  const now = Date.now();
+  if (now - (lastJobFailureAudit.get(name) ?? 0) < JOB_FAILURE_AUDIT_GAP_MS) return;
+  lastJobFailureAudit.set(name, now);
+  setImmediate(() => {
+    recordAuditEvent({ action: 'job.failed', details: { actorRole: 'system', app: 'system', job: name.slice(0, 60) } })
+      .then((id) => finishAuditEvent(id, 500))
+      .catch(() => undefined);
+  });
+};
+
 const runDefinition = async (name: string, data: Record<string, unknown>) => {
   const def = definitions.get(name);
   if (!def) throw new Error(`No job named ${name}`);
@@ -68,6 +84,7 @@ const runDefinition = async (name: string, data: Record<string, unknown>) => {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (def.heartbeat) beat(def.heartbeat, false, message);
+    auditJobFailure(name);
     throw error;
   }
 };

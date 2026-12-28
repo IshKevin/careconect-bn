@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import { auditActivity, auditRead } from '../middleware/auditMiddleware';
 import * as InvoiceController from '../controllers/invoice.controller';
 import { requireAuth, requireAdmin, requireDoctor } from '../middleware/authMiddleware';
 import { assertCanActForPatient, assertCanViewInvoice, findInvoiceAccess } from '../services/access.service';
@@ -26,19 +27,19 @@ router.get('/invoices/overdue', requireAuth, requireAdmin, InvoiceController.get
 router.get('/invoices/patient/:patientId', requireAuth, canActForPatientParam, InvoiceController.getPatientInvoices);
 
 // Generic invoice CRUD
-router.post('/invoices', requireAuth, requireDoctor, InvoiceController.createInvoice);
+router.post('/invoices', requireAuth, requireDoctor, auditActivity, InvoiceController.createInvoice);
 router.get('/invoices', requireAuth, InvoiceController.listInvoices);
 router.get('/invoices/:invoice_id', requireAuth, InvoiceController.getInvoice);
-router.patch('/invoices/:invoice_id', requireAuth, requireDoctor, InvoiceController.updateInvoice);
+router.patch('/invoices/:invoice_id', requireAuth, requireDoctor, auditActivity, InvoiceController.updateInvoice);
 
 // Money-changing actions: admin only. Patients pay through /payments/initiate.
-router.patch('/invoices/:invoice_id/status', requireAuth, requireAdmin, InvoiceController.updateInvoiceStatus);
-router.post('/invoices/:invoice_id/pay', requireAuth, requireAdmin, InvoiceController.processPayment);
+router.patch('/invoices/:invoice_id/status', requireAuth, requireAdmin, auditActivity, InvoiceController.updateInvoiceStatus);
+router.post('/invoices/:invoice_id/pay', requireAuth, requireAdmin, auditActivity, InvoiceController.processPayment);
 
-router.get('/invoices/:invoice_id/download', requireAuth, InvoiceController.downloadInvoice);
+router.get('/invoices/:invoice_id/download', requireAuth, auditRead, InvoiceController.downloadInvoice);
 
 // Refunds: an admin requests one; a second admin decides (see /refunds). Owners and staff can view them.
-router.post('/invoices/:invoice_id/refunds', requireAuth, requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/invoices/:invoice_id/refunds', requireAuth, requireAdmin, auditActivity, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const amount = Number(req.body?.amount);
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';

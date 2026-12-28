@@ -15,6 +15,7 @@ import {
   type PhoneRegistration,
 } from '../services/phone-auth.service';
 import { finishAuditEvent, recordAuditEvent } from '../services/audit.service';
+import { auditContext } from '../middleware/auditMiddleware';
 import { maskPhone } from '../services/channels/sms';
 import { logger } from '../config/logger';
 import type { Request } from 'express';
@@ -70,7 +71,7 @@ const auditPhoneAuth = async (req: Request, userId: string | undefined, statusCo
       userId,
       action: `${req.method} ${req.baseUrl}${req.route?.path ?? req.path}`,
       ipAddress: req.ip,
-      details: { requestId: req.requestId, userAgent: req.get('User-Agent'), method: 'sms_code', ...(phone && !userId ? { attemptedPhone: maskPhone(phone) } : {}) },
+      details: { requestId: req.requestId, userAgent: req.get('User-Agent'), ...auditContext(req), method: 'sms_code', ...(phone && !userId ? { attemptedPhone: maskPhone(phone) } : {}) },
     });
     await finishAuditEvent(logId, statusCode);
   } catch (error) {

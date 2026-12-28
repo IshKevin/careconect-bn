@@ -44,6 +44,7 @@ import { clinicalScreeningRouter, patientScreeningRouter, screeningLinkRouter } 
 import { emrRouter } from './emr.router';
 import { billingAdminRouter, billingRouter, featuresRouter, payLinkRouter } from './billing.router';
 import { featureGate } from '../services/feature-catalogue.service';
+import { oversightRouter } from './oversight.router';
 
 const router = Router();
 
@@ -54,6 +55,8 @@ router.use(`/api/${config.apiVersion}/auth`, authRouter);
 router.use(`/api/${config.apiVersion}/features`, featuresRouter);
 router.use(`/api/${config.apiVersion}/billing`, billingRouter);
 router.use(`/api/${config.apiVersion}/pay`, payLinkRouter);
+// Owner oversight (platform admins, watch-only; read by the data portal). Fixed prefix, mounted before /admin catch-alls.
+router.use(`/api/${config.apiVersion}/admin/oversight`, oversightRouter);
 router.use(`/api/${config.apiVersion}/admin`, billingAdminRouter);
 router.use(`/api/${config.apiVersion}/users`, userRouter);
 // PA10, PB06, PD08, AI08, PD09, EM04, EM11 (mounted first: fixed paths, no catch-all parameters).

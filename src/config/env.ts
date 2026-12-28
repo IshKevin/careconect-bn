@@ -121,6 +121,8 @@ const envSchema = z.object({
   AI_BREAKER_OPEN_SECONDS: z.coerce.number().int().min(5).max(86400).default(120),
   // Section 15 (IN09): how often suspicious access is looked for (0: off). Thresholds are DRAFT.
   SECURITY_MONITOR_INTERVAL_SECONDS: z.coerce.number().int().min(0).max(86400).default(300),
+  // Owner oversight: how often sensitive actions are turned into alerts for platform admins (0: off). DRAFT.
+  OVERSIGHT_ALERT_INTERVAL_SECONDS: z.coerce.number().int().min(0).max(86400).default(30),
   // Section 12: the data platform's token for GET /analytics/events. Unset: the endpoint is off.
   ANALYTICS_EXPORT_TOKEN: z.string().min(32, 'ANALYTICS_EXPORT_TOKEN must be at least 32 characters').optional(),
   // Days an analytics event is kept here after it happened (the data platform keeps its own copy).
@@ -430,6 +432,9 @@ export const config = {
   },
   securityMonitor: {
     intervalSeconds: envVars.SECURITY_MONITOR_INTERVAL_SECONDS,
+  },
+  oversight: {
+    alertIntervalSeconds: envVars.OVERSIGHT_ALERT_INTERVAL_SECONDS,
   },
   analytics: {
     exportToken: envVars.ANALYTICS_EXPORT_TOKEN,

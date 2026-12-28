@@ -1,6 +1,7 @@
 import { Request, RequestHandler } from 'express';
 import { logger } from '../config/logger';
 import { finishAuditEvent, recordAuditEvent } from '../services/audit.service';
+import { appFromHeaders } from '../services/oversight/classify';
 
 // Place after the route's own auth checks, so req.user and req.params are known.
 // The event is written before the handler runs (if that fails, the request fails: no unaudited
@@ -23,6 +24,8 @@ const auditRequest = (options: { includeReads: boolean }): RequestHandler => (re
       target: targetOf(req),
       subjectUserId: subjectOf(req),
       requestId: (req as Request).requestId,
+      // Owner oversight: which app the request came from, and the facility it names.
+      ...auditContext(req),
     },
   }).then((logId) => {
     res.once('finish', () => {
@@ -40,6 +43,13 @@ const auditRequest = (options: { includeReads: boolean }): RequestHandler => (re
     });
     next();
   }).catch(next);
+};
+
+/** Owner oversight: the app (from Origin/Referer and User-Agent) and the facility named in the route. */
+export const auditContext = (req: Request): { app?: string; facilityId?: string } => {
+  const app = appFromHeaders(req.get?.('Origin') ?? req.get?.('Referer'), req.get?.('User-Agent'));
+  const facilityId = typeof req.params?.facilityId === 'string' ? req.params.facilityId : undefined;
+  return { ...(app ? { app } : {}), ...(facilityId ? { facilityId } : {}) };
 };
 
 // The record acted on: the route's identifiers (userId, doctorId, consultation_id, ...).

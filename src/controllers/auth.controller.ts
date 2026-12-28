@@ -11,6 +11,7 @@ import {
 import { z, ZodIssue } from 'zod';
 import { logger } from '../config/logger';
 import { finishAuditEvent, recordAuditEvent } from '../services/audit.service';
+import { auditContext } from '../middleware/auditMiddleware';
 import { maskEmail } from '../services/delivery-ledger';
 import { maskPhone } from '../services/channels/sms';
 import { createHmac } from 'crypto';
@@ -200,7 +201,7 @@ export class AuthController {
         userId,
         action,
         ipAddress: req.ip,
-        details: { ...details, requestId: req.requestId, userAgent: req.get('User-Agent') },
+        details: { ...details, requestId: req.requestId, userAgent: req.get('User-Agent'), ...auditContext(req) },
       });
       await finishAuditEvent(logId, statusCode);
     } catch (error) {

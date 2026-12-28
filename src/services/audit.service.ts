@@ -57,6 +57,32 @@ export const recordAuditEvent = async (input: AuditEventInput) => {
   return record.logId;
 };
 
+/**
+ * Owner oversight: a request refused by a role check (403 before the route's own audit runs).
+ * One finished row; never throws, never delays the response.
+ */
+export const recordRefusal = (input: { userId?: string; actorRole?: string; action: string; ipAddress?: string; requestId?: string; app?: string; facilityId?: string }) => {
+  db.insert(auditLogs)
+    .values({
+      userId: input.userId,
+      action: input.action.slice(0, 255),
+      ipAddress: input.ipAddress,
+      details: {
+        actorRole: input.actorRole,
+        requestId: input.requestId,
+        ...(input.app ? { app: input.app } : {}),
+        ...(input.facilityId ? { facilityId: input.facilityId } : {}),
+        refusal: 'Your role does not allow this',
+        outcome: 'denied',
+        statusCode: 403,
+      },
+    })
+    .then(
+      () => undefined,
+      () => undefined,
+    );
+};
+
 export const finishAuditEvent = async (logId: string, statusCode: number, extra?: Record<string, unknown>) => {
   await db
     .update(auditLogs)

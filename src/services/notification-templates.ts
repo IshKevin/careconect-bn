@@ -365,6 +365,25 @@ const list: NotificationTemplate[] = [
       },
     },
   },
+  {
+    // Owner oversight: a sensitive action (price or feature change, licence decision, role change, data export,
+    // refund, billing flag, repeated refusals, failed job, emergency volume) for platform admins. The detail names
+    // the action and who did it, never health content; SMS and push carry only the count and the link.
+    name: 'oversight-alert',
+    category: 'security',
+    urgency: 'normal',
+    channels: ['email', 'sms', 'push'],
+    emailTemplate: 'service-alert',
+    publicFields: ['number', 'link'],
+    noEscalation: true,
+    text: {
+      en: {
+        inApp: { title: 'Sensitive action on IsanoMed', body: '{detail}. Open the owner view in the data portal to see it.' },
+        push: { title: 'IsanoMed owner alert', body: 'A sensitive action needs your attention. Open the data portal to see it.' },
+        sms: 'IsanoMed owner alert: {number} sensitive action(s) to review. {link}',
+      },
+    },
+  },
   // Physician demo changes (BOOK-4, PAY-3, PAY-4, PAY-13, PAY-14, PAY-17, PAY-18): booking service fee, clinic
   // invoices and mutuelle transfers. The text message is sent straight to the number being billed (the patient or the
   // payer they named), so these templates list push only; notify() adds the in-app copy. Wording from the owner's report
@@ -791,6 +810,18 @@ const TRANSLATIONS: Record<string, { rw: Texts; fr: Texts }> = {
       inApp: { title: 'Message urgent non remis', body: 'Un message urgent ({channel}) n’a pas pu être remis : {detail}. Ouvrez le suivi des envois pour réessayer.' },
       push: { title: 'IsanoMed exploitation', body: 'Un message urgent n’a pas pu être remis.' },
       sms: 'IsanoMed : messages urgents non remis : {number}. Voir le suivi des envois : {link}',
+    },
+  },
+  'oversight-alert': {
+    rw: {
+      inApp: { title: 'Igikorwa cy’ingenzi kuri IsanoMed', body: '{detail}. Fungura igice cya nyir’urubuga muri data portal ukirebe.' },
+      push: { title: 'IsanoMed: menyesha nyir’urubuga', body: 'Hari igikorwa cy’ingenzi gikeneye ko ukireba. Fungura data portal.' },
+      sms: 'IsanoMed: ibikorwa by\'ingenzi {number} byo kureba. {link}',
+    },
+    fr: {
+      inApp: { title: 'Action sensible sur IsanoMed', body: '{detail}. Ouvrez la vue propriétaire dans le portail de données pour la voir.' },
+      push: { title: 'Alerte propriétaire IsanoMed', body: 'Une action sensible demande votre attention. Ouvrez le portail de données.' },
+      sms: 'IsanoMed : actions sensibles a examiner : {number}. {link}',
     },
   },
   'security-alert': {

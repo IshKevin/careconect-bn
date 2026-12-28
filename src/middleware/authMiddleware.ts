@@ -9,6 +9,8 @@ import { eq } from 'drizzle-orm';
 import { db } from '../config/database';
 import { users } from '../db/schemas/users';
 import { validateSession } from '../services/session.service';
+import { recordRefusal } from '../services/audit.service';
+import { auditContext } from './auditMiddleware';
 
 // Checks the access token, then the session it names (PF03): a revoked or expired session, or an
 // account that is no longer active, is refused at once even while the token itself is unexpired.
@@ -56,6 +58,22 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
 // Export alias for backward compatibility
 export const requireAuth = authMiddleware;
 
+// Owner oversight: role refusals are written to the audit trail (they happen before a route's own audit).
+const logRoleRefusal = (req: Request, userType: string) => {
+  try {
+    recordRefusal({
+      userId: req.user?.userId,
+      actorRole: userType,
+      action: `${req.method} ${req.baseUrl}${req.route?.path ?? req.path}`,
+      ipAddress: req.ip,
+      requestId: req.requestId,
+      ...auditContext(req),
+    });
+  } catch {
+    /* never fails the request */
+  }
+};
+
 // Role-based middleware
 export const requireRole = (roles: string[]) => {
   return async (req: Request, res: Response, next: NextFunction) => {
@@ -77,6 +95,7 @@ export const requireRole = (roles: string[]) => {
 
       authenticatedUser.userType = currentUser.userType;
       if (!roles.includes(currentUser.userType)) {
+        logRoleRefusal(req, currentUser.userType);
         return responseHelpers.forbidden(res, 'Insufficient permissions', req.requestId);
       }
 

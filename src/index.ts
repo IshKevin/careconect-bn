@@ -8,6 +8,7 @@ import { attachVideoSignaling } from './realtime/video-signaling';
 import { runReconciliation } from './services/reconciliation.service';
 import { startMonitorWorker } from './services/monitoring.service';
 import { startSecurityMonitor } from './services/security-monitoring.service';
+import { startOversightAlertWorker } from './services/oversight/oversight.service';
 import { defineRecurring, startJobs, stopJobs } from './services/jobs.service';
 import './services/file.service'; // defines the file scan job
 import { startReminderWorker } from './services/appointment-notify.service';
@@ -63,6 +64,8 @@ const startServer = async (): Promise<void> => {
     startEscalationWorker(config.emergency.escalationIntervalSeconds);
     startMonitorWorker(config.monitoring.intervalSeconds);
     startSecurityMonitor(config.securityMonitor.intervalSeconds);
+    // Owner oversight: sensitive actions become alerts for platform admins (portal, SMS/email).
+    startOversightAlertWorker(config.oversight.alertIntervalSeconds);
     // PF21: start the job worker and schedules once every job is defined.
     startJobs().catch((error) => {
       logger.error('Background jobs did not start', { error: error instanceof Error ? error.message : String(error) });

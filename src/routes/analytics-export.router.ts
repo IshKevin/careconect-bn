@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import { finishAuditEvent, recordAuditEvent } from '../services/audit.service';
 import { timingSafeEqual } from 'crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -62,6 +63,12 @@ router.get('/events', requireDataPlatform, async (req, res, next) => {
     const nextCursor = rows.length ? Number(rows[rows.length - 1].seq) : after;
     // The admin "Data collection" page shows how far the platform got. Never fails the export.
     await recordExport(nextCursor, rows.length).catch((error) => logger.error('Analytics export progress not recorded', { error: error instanceof Error ? error.message : String(error) }));
+    // Owner oversight: each batch that leaves the clinical database is in the audit trail (counts only).
+    if (rows.length) {
+      void recordAuditEvent({ action: 'GET /api/v1/analytics/events', ipAddress: req.ip, details: { actorRole: 'data_platform', app: 'system', requestId: (req as { requestId?: string }).requestId } })
+        .then((id) => finishAuditEvent(id, 200, { changes: { events: { from: after, to: rows.length } } }))
+        .catch(() => undefined);
+    }
     void prune().catch((error) => logger.error('Analytics outbox prune failed', { error: error instanceof Error ? error.message : String(error) }));
     res.json({
       success: true,

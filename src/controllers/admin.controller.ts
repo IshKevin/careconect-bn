@@ -27,6 +27,8 @@ export const getUser = async (req: Request, res: Response, next: NextFunction) =
 export const updateUser = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const updated = await AdminService.updateUser(actorOf(req), req.params.user_id, req.body);
+        // Owner oversight: a role change is named in the audit row (the role only, never other fields).
+        if (typeof req.body?.userType === 'string') res.locals.auditChanges = { userType: { to: req.body.userType } };
         res.json(updated);
     } catch (err) {
         next(err);
@@ -36,6 +38,7 @@ export const updateUser = async (req: Request, res: Response, next: NextFunction
 export const updateUserStatus = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const updated = await AdminService.updateUserStatus(actorOf(req), req.params.user_id, req.body?.status);
+        if (typeof req.body?.status === 'string') res.locals.auditChanges = { accountStatus: { to: req.body.status } };
         res.json(updated);
     } catch (err) {
         next(err);
