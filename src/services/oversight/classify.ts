@@ -62,7 +62,7 @@ export const CATEGORY_RULES: { category: Exclude<OversightCategory, 'other'>; pa
   { category: 'files', pattern: '/files|/documents|/document|/upload|/download|/photo' },
   { category: 'consultations', pattern: '/emr/|/consultation' },
   { category: 'appointments', pattern: '/appointments|/schedule|/availability|/queue/|/slots/|/book' },
-  { category: 'record_access', pattern: '^access\\.|^emr\\.|/api/v1/patient/|/api/v1/clinical/|/doctor/' },
+  { category: 'record_access', pattern: '^access\\.|^emr\\.|^safety_review\\.|/api/v1/patient/|/api/v1/clinical/|/doctor/' },
   { category: 'admin', pattern: '/api/v1/admin/' },
   { category: 'system', pattern: '^job\\.|^system\\.|/webhook' },
 ];
@@ -179,6 +179,11 @@ export const describe = (action: string, details: Record<string, unknown> = {}):
   if (action.startsWith('export.')) {
     const object = humanize(action.slice('export.'.length));
     return { category, verb: 'exported', object, summary: sentence('exported', object) };
+  }
+  if (/^[a-z_]+\.viewed$/.test(action)) {
+    // safety_review.viewed: a platform admin saw a patient's safety events (the feed names the patient, never the content).
+    const object = humanize(action.slice(0, -'.viewed'.length));
+    return { category, verb: 'viewed', object, summary: sentence('viewed', object) };
   }
   if (!/^[A-Z]+ \//.test(action)) {
     const object = humanize(action.replace(/\./g, ' '));

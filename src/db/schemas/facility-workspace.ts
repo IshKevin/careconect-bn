@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, timestamp, integer, numeric, time, primaryKey } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, timestamp, integer, numeric, time, primaryKey, smallint } from 'drizzle-orm/pg-core';
 
 // Section 9: facility workspace. See migration 0015_facility_workspace.sql.
 
@@ -107,3 +107,13 @@ export const accessReviewItems = pgTable(
   },
   (t) => ({ pk: primaryKey({ columns: [t.reviewId, t.membershipId] }) }),
 );
+
+// PC03 (migration 0040): a facility's own rule for patients changing or cancelling appointments. Without a row,
+// the platform default (system settings patientChangeCutoffHours) applies.
+export const facilityAppointmentRules = pgTable('facility_appointment_rules', {
+  facilityId: uuid('facility_id').primaryKey(),
+  patientChangeCutoffHours: smallint('patient_change_cutoff_hours').notNull(),
+  updatedBy: uuid('updated_by'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+export type FacilityAppointmentRules = typeof facilityAppointmentRules.$inferSelect;

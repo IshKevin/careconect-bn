@@ -281,6 +281,13 @@
       "when": 1800400000000,
       "tag": "0039_direct_booking_clinic",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1800500000000,
+      "tag": "0040_facility_isolation_and_change_rules",
+      "breakpoints": true
     }
   ]
 }

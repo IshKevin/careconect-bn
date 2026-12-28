@@ -26,7 +26,7 @@ import {
   type Urgency,
 } from '../db/schemas';
 import { AuthenticationError, AuthorizationError, ConflictError, NotFoundError, ValidationError } from '../utils/errors';
-import { canReadMedicalRecord } from './access.service';
+import { can, clinicianFacility, recordInScope, recordsInScope } from './permission.service';
 import { openCaseForReferral, syncAwaitingInfo, type Actor } from './clinical-case.service';
 import { addToCareTeam, assertVerified, nameOf, professionalStatus } from './professional.service';
 import { releaseCheck } from './clinical-release.service';
@@ -41,8 +41,14 @@ import type { RefillRequest } from '../db/schemas';
 const isAdmin = (a: Actor) => a.userType === 'admin' || a.userType === 'super_admin';
 
 const requireAccess = async (actor: Actor, patientUserId: string) => {
-  if (!(await canReadMedicalRecord(actor, patientUserId))) throw new AuthorizationError('You do not care for this patient');
+  const decision = await can(actor, 'clinical.view', patientUserId);
+  if (!decision.allowed) throw new AuthorizationError('You do not care for this patient');
+  return decision;
 };
+
+/** PF13: where a new record is written: the case's facility, else the given one, else the writer's doctor facility. */
+const facilityFor = async (writerUserId: string, caseRow: { facilityId: string | null } | null, given?: string | null) =>
+  caseRow?.facilityId ?? given ?? (await clinicianFacility(writerUserId));
 
 const caseFor = async (caseId: string | undefined, patientUserId: string) => {
   if (!caseId) return null;
@@ -68,13 +74,15 @@ export interface AssessmentInput {
 export const createAssessment = async (actor: Actor, input: AssessmentInput) => {
   await assertVerified(actor, ['doctor']);
   await requireAccess(actor, input.patientUserId);
-  await caseFor(input.caseId, input.patientUserId);
+  const caseRow = await caseFor(input.caseId, input.patientUserId);
+  const facilityId = await facilityFor(actor.userId, caseRow);
   return db.transaction(async (tx) => {
     const [row] = await tx
       .insert(clinicalAssessments)
       .values({
         patientUserId: input.patientUserId,
         caseId: input.caseId ?? null,
+        facilityId,
         authorUserId: actor.userId,
         findings: input.findings,
         diagnoses: input.diagnoses,
@@ -113,6 +121,7 @@ export const amendAssessment = async (actor: Actor, assessmentId: string, input:
         .values({
           patientUserId: prev.patientUserId,
           caseId: prev.caseId,
+          facilityId: prev.facilityId,
           authorUserId: actor.userId,
           findings: input.findings,
           diagnoses: input.diagnoses,
@@ -137,9 +146,10 @@ const withAuthors = async <T extends { authorUserId: string }>(rows: T[]) => {
 };
 
 export const listAssessments = async (actor: Actor, patientUserId: string) => {
-  await requireAccess(actor, patientUserId);
-  const rows = await db.select().from(clinicalAssessments).where(eq(clinicalAssessments.patientUserId, patientUserId)).orderBy(desc(clinicalAssessments.createdAt));
-  const superseded = new Set(rows.map((r) => r.supersedes).filter(Boolean));
+  const decision = await requireAccess(actor, patientUserId);
+  const all = await db.select().from(clinicalAssessments).where(eq(clinicalAssessments.patientUserId, patientUserId)).orderBy(desc(clinicalAssessments.createdAt));
+  const superseded = new Set(all.map((r) => r.supersedes).filter(Boolean));
+  const rows = recordsInScope(decision, all, (r) => r.facilityId);
   return (await withAuthors(rows)).map((r) => ({ ...r, current: !superseded.has(r.assessmentId) }));
 };
 
@@ -216,14 +226,18 @@ const buildItems = (input: PrescriptionItemInput[]): { items: PrescriptionItem[]
   return { items, catalogVersion: `${catalog.id}@${catalog.version}` };
 };
 
-export const createPrescription = async (actor: Actor, input: { patientUserId: string; caseId?: string; items: PrescriptionItemInput[]; notes?: string }) => {
+export const createPrescription = async (
+  actor: Actor,
+  input: { patientUserId: string; caseId?: string; items: PrescriptionItemInput[]; notes?: string; facilityId?: string | null },
+) => {
   await assertVerified(actor, ['doctor']);
   await requireAccess(actor, input.patientUserId);
-  await caseFor(input.caseId, input.patientUserId);
+  const caseRow = await caseFor(input.caseId, input.patientUserId);
+  const facilityId = await facilityFor(actor.userId, caseRow, input.facilityId);
   const { items, catalogVersion } = buildItems(input.items);
   const [row] = await db
     .insert(prescriptions)
-    .values({ patientUserId: input.patientUserId, prescriberUserId: actor.userId, caseId: input.caseId ?? null, items, notes: input.notes ?? null, catalogVersion })
+    .values({ patientUserId: input.patientUserId, prescriberUserId: actor.userId, caseId: input.caseId ?? null, facilityId, items, notes: input.notes ?? null, catalogVersion })
     .returning();
   return presentPrescription(row);
 };
@@ -402,8 +416,12 @@ const presentPrescription = async (p: Prescription) => ({
 });
 
 export const listPrescriptions = async (actor: Actor, patientUserId: string) => {
-  await requireAccess(actor, patientUserId);
-  const rows = await db.select().from(prescriptions).where(eq(prescriptions.patientUserId, patientUserId)).orderBy(desc(prescriptions.createdAt));
+  const decision = await requireAccess(actor, patientUserId);
+  const rows = recordsInScope(
+    decision,
+    await db.select().from(prescriptions).where(eq(prescriptions.patientUserId, patientUserId)).orderBy(desc(prescriptions.createdAt)),
+    (p) => p.facilityId,
+  );
   // Drafts are only visible to their author.
   return Promise.all(rows.filter((p) => p.status !== 'draft' || p.prescriberUserId === actor.userId).map(presentPrescription));
 };
@@ -560,7 +578,7 @@ export const respondToReferral = async (actor: Actor, referralId: string, input:
     if (!row) return null;
     if (input.decision === 'accepted') {
       await addToCareTeam(tx, row.patientUserId, actor.userId, 'referral', referralId);
-      await openCaseForReferral(tx, { patientUserId: row.patientUserId, referralId, doctorUserId: actor.userId, urgency: row.urgency });
+      await openCaseForReferral(tx, { patientUserId: row.patientUserId, referralId, doctorUserId: actor.userId, urgency: row.urgency, toFacilityId: row.toFacilityId });
     }
     return row;
   });
@@ -583,8 +601,10 @@ export const finishReferral = async (actor: Actor, referralId: string, input: { 
 };
 
 export const listReferralsForPatient = async (actor: Actor, patientUserId: string) => {
-  await requireAccess(actor, patientUserId);
-  const rows = await db.select().from(referrals).where(eq(referrals.patientUserId, patientUserId)).orderBy(desc(referrals.createdAt));
+  const decision = await requireAccess(actor, patientUserId);
+  const rows = (await db.select().from(referrals).where(eq(referrals.patientUserId, patientUserId)).orderBy(desc(referrals.createdAt))).filter(
+    (r) => recordInScope(decision, r.fromFacilityId) || recordInScope(decision, r.toFacilityId),
+  );
   return Promise.all(rows.map(presentReferral));
 };
 
@@ -636,12 +656,14 @@ export const createTask = async (actor: Actor, input: TaskInput) => {
     const status = owner ? await professionalStatus({ userId: ownerUserId, userType: owner.userType }) : null;
     if (!status?.verified) throw new ValidationError('Tasks can only be given to verified clinicians');
   }
+  const facilityId = c ? c.facilityId : await clinicianFacility(actor.userId);
   const row = await db.transaction(async (tx) => {
     const [t] = await tx
       .insert(clinicalTasks)
       .values({
         patientUserId: patientUserId ?? null,
         caseId: input.caseId ?? null,
+        facilityId,
         kind: input.kind,
         title: input.title,
         details: input.details ?? null,

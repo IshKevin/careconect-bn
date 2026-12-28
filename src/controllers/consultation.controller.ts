@@ -9,6 +9,7 @@ import {
   getDoctorIdForUser,
 } from '../services/access.service';
 import { AuthorizationError } from '../utils/errors';
+import { can, scopeFacilities } from '../services/permission.service';
 import { createConsultationSchema, updateConsultationSchema } from '../db/schemas/consultations';
 import { z } from 'zod';
 
@@ -42,6 +43,7 @@ export const createConsultation = async (req: Request, res: Response, next: Next
 export const listConsultations = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const filters: any = { ...(req.query as any) };
+        delete filters.facilityIds; // set by the server only
         const user = req.user!;
         if (user.userType === 'patient') {
             // Patients (and guardians) list consultations only for a patient they may read.
@@ -56,6 +58,8 @@ export const listConsultations = async (req: Request, res: Response, next: NextF
             // Everyone else (nurses; never platform admins) only for one patient whose file they may read.
             if (!filters.patientId) throw new AuthorizationError('Consultations are part of the clinical file');
             await assertCanReadMedicalRecord(user, filters.patientId);
+            // PF13: a nurse who reaches the patient only through a facility sees that facility's consultations.
+            filters.facilityIds = scopeFacilities(await can(user, 'clinical.view', filters.patientId));
         }
         const consultations = await consultationService.listConsultations(filters);
         res.json(forViewer(user.userType, consultations));
@@ -103,7 +107,9 @@ export const getPatientConsultationHistory = async (req: Request, res: Response,
         const history = await consultationService.getPatientConsultationHistory(req.params.patientId, {
             page: req.query.page ? Number(req.query.page) : 1,
             limit: req.query.limit ? Number(req.query.limit) : 10,
-            includeNotes: req.query.includeNotes === 'true'
+            includeNotes: req.query.includeNotes === 'true',
+            // PF13: facility-only staff see their own facilities' consultations.
+            facilityIds: scopeFacilities(await can(req.user!, 'clinical.view', req.params.patientId)),
         });
         res.json(forViewer(req.user!.userType, history));
     } catch (err) {

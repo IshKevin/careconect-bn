@@ -20,6 +20,7 @@ import {
 } from '../db/schemas';
 import { AuthorizationError, ConflictError, NotFoundError, ValidationError } from '../utils/errors';
 import { canReadMedicalRecord } from './access.service';
+import { assertRecordInScope, can, clinicianFacility, recordInScope } from './permission.service';
 import { publishEvent } from './events.service';
 import { ageBandFor } from './clinical-content.service';
 import { addToCareTeam, assertVerified, nameOf, professionalStatus } from './professional.service';
@@ -84,14 +85,17 @@ export const openCaseForIntake = async (intakeId: string) => {
     .limit(1);
   if (!s) return null;
   let doctorUserId: string | null = null;
+  // PF13: an intake tied to a visit belongs to that visit's clinic; any other intake has no facility.
+  let facilityId: string | null = null;
   if (s.appointmentId) {
     const [row] = await db
-      .select({ userId: doctors.userId })
+      .select({ userId: doctors.userId, facilityId: sql<string | null>`COALESCE(${appointments.facilityId}, ${doctors.facilityId})` })
       .from(appointments)
       .innerJoin(doctors, eq(doctors.doctorId, appointments.doctorId))
       .where(eq(appointments.appointmentId, s.appointmentId))
       .limit(1);
     doctorUserId = row?.userId ?? null;
+    facilityId = row?.facilityId ?? null;
   }
   return db.transaction(async (tx) => {
     const [created] = await tx
@@ -100,6 +104,7 @@ export const openCaseForIntake = async (intakeId: string) => {
         patientUserId: s.patientUserId,
         source: 'intake',
         sourceRef: intakeId,
+        facilityId,
         title: 'Patient intake',
         status: doctorUserId ? 'assigned' : 'new',
         assignedTo: doctorUserId,
@@ -130,12 +135,14 @@ export const openCaseForIntakeSafely = (intakeId: string) =>
 export const createCase = async (actor: Actor, input: { patientUserId: string; title: string; urgency?: Urgency }) => {
   await assertVerified(actor, ['doctor']);
   if (!(await canReadMedicalRecord(actor, input.patientUserId))) throw new AuthorizationError('You do not care for this patient');
+  const facilityId = await clinicianFacility(actor.userId);
   const created = await db.transaction(async (tx) => {
     const [c] = await tx
       .insert(clinicalCases)
       .values({
         patientUserId: input.patientUserId,
         source: 'clinician',
+        facilityId,
         title: input.title,
         urgency: input.urgency ?? 'routine',
         status: 'assigned',
@@ -156,14 +163,17 @@ export const createCase = async (actor: Actor, input: { patientUserId: string; t
 /** Used when a doctor accepts a referral (CL14). */
 export const openCaseForReferral = async (
   tx: Tx,
-  input: { patientUserId: string; referralId: string; doctorUserId: string; urgency: Urgency },
+  input: { patientUserId: string; referralId: string; doctorUserId: string; urgency: Urgency; toFacilityId?: string | null },
 ) => {
+  // PF13: the facility the referral was sent to, else the accepting doctor's.
+  const facilityId = input.toFacilityId ?? (await clinicianFacility(input.doctorUserId));
   const [c] = await tx
     .insert(clinicalCases)
     .values({
       patientUserId: input.patientUserId,
       source: 'referral',
       sourceRef: input.referralId,
+      facilityId,
       title: 'Referral',
       urgency: input.urgency,
       status: 'assigned',
@@ -315,7 +325,7 @@ export const escalateCase = async (actor: Actor, caseId: string, input: { toUser
   const c = await caseOr404(caseId);
   requireOpen(c);
   if (c.assignedTo !== actor.userId) {
-    if (actor.userType !== 'nurse' || !(await canReadMedicalRecord(actor, c.patientUserId))) {
+    if (actor.userType !== 'nurse' || !recordInScope(await can(actor, 'clinical.view', c.patientUserId), c.facilityId)) {
       throw new AuthorizationError('Only the clinician holding this case, or a nurse caring for the patient, can escalate it');
     }
     await assertVerified(actor, ['nurse']);
@@ -410,9 +420,12 @@ export const casePatient = async (caseId: string) => (await caseOr404(caseId)).p
 
 export const getCase = async (actor: Actor, caseId: string) => {
   const c = await caseOr404(caseId);
-  if (!(await canReadMedicalRecord(actor, c.patientUserId))) {
+  const decision = await can(actor, 'clinical.view', c.patientUserId);
+  if (!decision.allowed) {
     throw new AuthorizationError(c.status === 'new' ? 'Take the case to see the patient’s details' : 'You do not care for this patient');
   }
+  // PF13: facility-only staff open the cases of their own facilities only.
+  await assertRecordInScope(actor, decision, c.facilityId, { caseId });
   const [person] = await db
     .select({ firstName: userProfiles.firstName, lastName: userProfiles.lastName, dateOfBirth: userProfiles.dateOfBirth, gender: userProfiles.gender })
     .from(userProfiles)

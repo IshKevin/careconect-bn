@@ -14,13 +14,14 @@ import {
 } from '../db/schemas';
 import { ConflictError, NotFoundError, ValidationError } from '../utils/errors';
 import { nameOf } from './professional.service';
+import { finishAuditEvent, recordAuditEvent } from './audit.service';
 
 // CL20: safety events and clinical overrides, for review by authorized staff (admins). Events are
 // read from the records where they happen, so none can be missed; a review is stored once per event.
-// Owner decision (28 Dec 2026): the platform admin sees actions, never health content. A summary therefore
-// says what happened (kind of event, who, when, record id) and never copies the clinical free text (cancel
-// reasons, amendment reasons, AI feedback comments, escalation reasons, referral notes, emergency outcome or
-// level). That text stays in the clinical record for the clinicians who may read it.
+// Owner decision (29 Dec 2026): platform admins review safety events IN FULL, clinical detail included (the
+// one exception to "no clinical file for platform admins"). Every list they open is logged: one
+// safety_review.viewed audit row per patient shown, so the owner feed records whose details were seen
+// (the feed entry names the patient by MRN, never the content).
 
 export interface SafetyEvent {
   eventType: SafetyEventType;
@@ -41,7 +42,7 @@ export const collectEvents = async (): Promise<SafetyEvent[]> => {
       eventRef: c.caseId,
       patientUserId: c.patientUserId,
       at: c.closedAt!,
-      summary: c.status === 'cancelled' ? 'Emergency cancelled by the patient' : 'Emergency closed',
+      summary: `${c.level} emergency ${c.status === 'cancelled' ? `cancelled by the patient (${c.cancelReason})` : `closed: ${c.outcome}`}`,
       actorUserId: c.closedBy,
     });
   }
@@ -59,26 +60,26 @@ export const collectEvents = async (): Promise<SafetyEvent[]> => {
       eventRef: f.feedbackId,
       patientUserId,
       at: f.createdAt,
-      summary: `AI ${String(capability).replace(/_/g, ' ')} ${f.action} by a clinician${f.comment ? ' (with a comment in the clinical record)' : ''}`,
+      summary: `AI ${capability} ${f.action}${f.comment ? `: ${f.comment}` : ''}`,
       actorUserId: f.clinicianUserId,
     });
   }
   for (const a of await db.select().from(clinicalAssessments).where(isNotNull(clinicalAssessments.supersedes)).orderBy(desc(clinicalAssessments.createdAt)).limit(LIMIT)) {
-    out.push({ eventType: 'assessment_amended', eventRef: a.assessmentId, patientUserId: a.patientUserId, at: a.createdAt, summary: 'Assessment amended (reason kept in the clinical record)', actorUserId: a.authorUserId });
+    out.push({ eventType: 'assessment_amended', eventRef: a.assessmentId, patientUserId: a.patientUserId, at: a.createdAt, summary: `Assessment amended: ${a.amendmentReason}`, actorUserId: a.authorUserId });
   }
   for (const p of await db.select().from(prescriptions).where(and(eq(prescriptions.status, 'cancelled'), isNotNull(prescriptions.signedAt))).orderBy(desc(prescriptions.cancelledAt)).limit(LIMIT)) {
-    out.push({ eventType: 'prescription_cancelled', eventRef: p.prescriptionId, patientUserId: p.patientUserId, at: p.cancelledAt!, summary: 'Signed prescription cancelled (reason kept in the clinical record)', actorUserId: p.cancelledBy });
+    out.push({ eventType: 'prescription_cancelled', eventRef: p.prescriptionId, patientUserId: p.patientUserId, at: p.cancelledAt!, summary: `Signed prescription cancelled: ${p.cancelReason}`, actorUserId: p.cancelledBy });
   }
   for (const e of await db.select().from(clinicalCaseEvents).where(eq(clinicalCaseEvents.type, 'escalated')).orderBy(desc(clinicalCaseEvents.createdAt)).limit(LIMIT)) {
-    out.push({ eventType: 'case_escalated', eventRef: e.eventId, patientUserId: null, at: e.createdAt, summary: 'Case escalated (reason kept in the clinical record)', actorUserId: e.actorUserId });
+    out.push({ eventType: 'case_escalated', eventRef: e.eventId, patientUserId: null, at: e.createdAt, summary: `Case escalated: ${String(e.data.reason ?? '')}`, actorUserId: e.actorUserId });
   }
   for (const r of await db.select().from(referrals).where(eq(referrals.status, 'declined')).orderBy(desc(referrals.respondedAt)).limit(LIMIT)) {
-    out.push({ eventType: 'referral_declined', eventRef: r.referralId, patientUserId: r.patientUserId, at: r.respondedAt ?? r.updatedAt, summary: 'Referral declined (note kept in the clinical record)', actorUserId: r.respondedBy });
+    out.push({ eventType: 'referral_declined', eventRef: r.referralId, patientUserId: r.patientUserId, at: r.respondedAt ?? r.updatedAt, summary: `Referral declined: ${r.responseNote}`, actorUserId: r.respondedBy });
   }
   return out.sort((a, b) => b.at.getTime() - a.at.getTime());
 };
 
-export const listSafetyEvents = async (filter: { reviewed?: 'yes' | 'no' | 'all' }) => {
+export const listSafetyEvents = async (filter: { reviewed?: 'yes' | 'no' | 'all' }, viewer?: { userId: string; userType: string }) => {
   const events = await collectEvents();
   const reviews = await db.select().from(safetyReviews);
   const byKey = new Map(reviews.map((r) => [`${r.eventType}:${r.eventRef}`, r]));
@@ -99,7 +100,36 @@ export const listSafetyEvents = async (filter: { reviewed?: 'yes' | 'no' | 'all'
       review: review ? { outcome: review.outcome, notes: review.notes, reviewer: await name(review.reviewerUserId), at: review.createdAt } : null,
     });
   }
+  if (viewer) await logViews(viewer, rows);
   return rows;
+};
+
+/**
+ * The list shows clinical detail, so each patient whose events were shown gets one audit row (the patient as
+ * subject; ids only, never the text). Events without a patient are counted on one row of their own.
+ */
+const logViews = async (viewer: { userId: string; userType: string }, rows: SafetyEvent[]) => {
+  const byPatient = new Map<string, SafetyEvent[]>();
+  let unlinked = 0;
+  for (const e of rows) {
+    if (!e.patientUserId) unlinked += 1;
+    else byPatient.set(e.patientUserId, [...(byPatient.get(e.patientUserId) ?? []), e]);
+  }
+  const write = async (subjectUserId: string | undefined, events: SafetyEvent[], count: number) => {
+    const logId = await recordAuditEvent({
+      userId: viewer.userId,
+      action: 'safety_review.viewed',
+      details: {
+        actorRole: viewer.userType,
+        ...(subjectUserId ? { subjectUserId } : {}),
+        target: events.length === 1 ? { eventRef: events[0].eventRef } : undefined,
+        eventCount: count,
+      },
+    });
+    await finishAuditEvent(logId, 200);
+  };
+  for (const [patient, events] of byPatient) await write(patient, events, events.length);
+  if (unlinked) await write(undefined, [], unlinked);
 };
 
 export const reviewSafetyEvent = async (

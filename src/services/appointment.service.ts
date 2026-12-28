@@ -5,7 +5,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../config/database';
 import { users, userProfiles, doctors, appointments, doctorAvailability, facilities, facilityServices } from '../db/schemas';
 import { appointmentStart, notifyAppointmentChange } from './appointment-notify.service';
-import { getSettings } from './settings.service';
+import { patientChangeCutoffFor, patientChangeCutoffs } from './facility-rules.service';
 import { isUniqueViolation } from '../utils/errors';
 import {
   AppointmentFilters,
@@ -308,10 +308,13 @@ export class AppointmentService {
     const total = totalResult[0].count;
     // BOOK-5: payer, transfer and booking fee status, shown on the doctor's schedule and the patient's list.
     const billing = await billingStatusFor(results.map((r) => r.appointmentId));
+    // PC03: the cut-off for patient changes that applies to each appointment (the facility's own, else the platform's).
+    const cutoffOf = await patientChangeCutoffs(results.map((r) => r.facilityId));
 
     return {
       appointments: results.map((appointment) => ({
         billing: billing.get(appointment.appointmentId) ?? null,
+        patientChangeCutoffHours: cutoffOf(appointment.facilityId),
         appointmentId: appointment.appointmentId,
         patientId: appointment.patientId,
         doctorId: appointment.doctorId,
@@ -611,7 +614,12 @@ export class AppointmentService {
     if (!['scheduled', 'confirmed', 'rescheduled'].includes(appointment.appointmentStatus)) {
       throw new ValidationError(`This appointment is ${appointment.appointmentStatus.replace('_', ' ')} and can no longer be changed`);
     }
-    const { patientChangeCutoffHours } = await getSettings();
+    // PC03: the facility's own cut-off when it set one, else the platform default.
+    const facilityId =
+      appointment.facilityId ??
+      (await db.select({ f: doctors.facilityId }).from(doctors).where(eq(doctors.doctorId, appointment.doctorId)).limit(1))[0]?.f ??
+      null;
+    const { hours: patientChangeCutoffHours } = await patientChangeCutoffFor(facilityId);
     const startsInMs = appointmentStart(appointment.scheduledDate, appointment.scheduledTime).getTime() - Date.now();
     if (startsInMs < patientChangeCutoffHours * 3_600_000) {
       throw new ValidationError(

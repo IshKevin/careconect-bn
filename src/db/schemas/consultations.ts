@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { appointments } from './appointments';
 import { users } from './users';
 import { doctors } from './doctors';
+import { facilities } from './facilities';
 
 export const CONSULTATION_STATUSES = ['draft', 'awaiting_results', 'signed'] as const;
 export type ConsultationStatus = (typeof CONSULTATION_STATUSES)[number];
@@ -17,6 +18,8 @@ export const consultations = pgTable('consultations', {
   appointmentId: uuid('appointment_id').references(() => appointments.appointmentId, { onDelete: 'cascade' }).unique().notNull(),
   patientId: uuid('patient_id').references(() => users.userId, { onDelete: 'restrict' }).notNull(),
   doctorId: uuid('doctor_id').references(() => doctors.doctorId, { onDelete: 'restrict' }).notNull(),
+  // PF13 (migration 0040): the clinic of the visit; facility-scoped staff see only their facility's records.
+  facilityId: uuid('facility_id').references(() => facilities.facilityId, { onDelete: 'set null' }),
   finalNotes: text('notes').notNull(),
   interimNotes: text('interim_notes'),
   // EMR-1..7 (migration 0035): the consultation form. Status draft -> (awaiting_results) -> signed.
@@ -93,6 +96,7 @@ export const consultationWithDetailsSchema = z.object({
   appointmentId: z.string().uuid(),
   patientId: z.string().uuid(),
   doctorId: z.string().uuid(),
+  facilityId: z.string().uuid().nullable().optional(),
   notes: z.string(),
   finalNotes: z.string(),
   interimNotes: z.string().nullable(),

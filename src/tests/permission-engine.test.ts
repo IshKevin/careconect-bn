@@ -11,8 +11,12 @@ import {
   MATRIX,
   RELATIONS,
   assertCan,
+  assertRecordInScope,
   can,
   decide,
+  recordInScope,
+  recordsInScope,
+  scopeFacilities,
   filterIdentity,
   identityFieldsFor,
   type Action,
@@ -224,5 +228,61 @@ describe('resolution against the database', () => {
     await assertCan(actor('patient', PATIENT), 'clinical.view', PATIENT, { log: true });
     const values = insert.mock.results[0].value.values as jest.Mock;
     expect(values.mock.calls[0][0]).toMatchObject({ action: 'access.clinical.view', details: { outcome: 'success', relations: ['self'] } });
+  });
+});
+
+describe('facility isolation of clinical records (PF13)', () => {
+  const nurseAt = async (facilities: string[], patientAt: string[], careTeam = false) => {
+    status.mockResolvedValue({ verified: true, reason: null });
+    useWorld({ careTeam, memberships: { nurse: facilities }, patientFacilities: patientAt.map((f) => `nurse:${f}`) });
+    return can(actor('nurse'), 'clinical.view', PATIENT);
+  };
+
+  it('a facility nurse reaches only the records written at their own facility', async () => {
+    const d = await nurseAt(['A'], ['A', 'B']);
+    expect(d.allowed).toBe(true);
+    expect(recordInScope(d, 'nurse:A')).toBe(true);
+    expect(recordInScope(d, 'nurse:B')).toBe(false); // the patient's consultation at another facility
+    expect(recordInScope(d, null)).toBe(false); // an independent doctor's record
+    expect(scopeFacilities(d)).toEqual(['nurse:A']);
+    const records = [{ id: 1, f: 'nurse:A' }, { id: 2, f: 'nurse:B' }, { id: 3, f: null }];
+    expect(recordsInScope(d, records, (r) => r.f).map((r) => r.id)).toEqual([1]);
+  });
+
+  it('a nurse at facility B only cannot open facility A’s record, and the refusal is logged', async () => {
+    const d = await nurseAt(['B'], ['A', 'B']);
+    expect(d.allowed).toBe(true);
+    await expect(assertRecordInScope(actor('nurse'), d, 'nurse:A', { consultationId: 'c-1' })).rejects.toMatchObject({ statusCode: 403 });
+    const values = insert.mock.results[0].value.values as jest.Mock;
+    expect(values.mock.calls[0][0]).toMatchObject({
+      action: 'access.denied',
+      details: { subjectUserId: PATIENT, outcome: 'denied', reason: 'record of another facility', recordFacilityId: 'nurse:A', consultationId: 'c-1' },
+    });
+    await expect(assertRecordInScope(actor('nurse'), d, 'nurse:B')).resolves.toBeUndefined();
+  });
+
+  it('a nurse on the patient’s care team follows the patient across facilities', async () => {
+    const d = await nurseAt(['A'], ['A'], true);
+    expect(d.relations).toContain('care_team_nurse');
+    expect(recordInScope(d, 'nurse:B')).toBe(true);
+    expect(recordInScope(d, null)).toBe(true);
+    expect(scopeFacilities(d)).toBeNull();
+  });
+
+  it('the treating doctor and the patient see records of every facility', async () => {
+    status.mockResolvedValue({ verified: true, reason: null });
+    useWorld({ treating: true });
+    const doctor = await can(actor('doctor'), 'clinical.view', PATIENT);
+    expect(recordInScope(doctor, 'any-facility')).toBe(true);
+    expect(recordInScope(doctor, null)).toBe(true);
+    const self = await can(actor('patient', PATIENT), 'clinical.view', PATIENT);
+    expect(recordInScope(self, 'any-facility')).toBe(true);
+  });
+
+  it('a refused decision reaches no record, whatever the facility', async () => {
+    const d = await nurseAt(['B'], ['A']);
+    expect(d.allowed).toBe(false);
+    expect(recordInScope(d, 'nurse:B')).toBe(false);
+    expect(recordInScope(d, 'nurse:A')).toBe(false);
   });
 });

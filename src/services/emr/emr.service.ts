@@ -32,7 +32,7 @@ import {
 } from '../../db/schemas';
 import type { Consultation } from '../../db/schemas/consultations';
 import { AuthenticationError, AuthorizationError, ConflictError, NotFoundError, ValidationError } from '../../utils/errors';
-import { can, filterIdentity } from '../permission.service';
+import { assertRecordInScope, can, clinicianFacility, filterIdentity, recordInScope, type Decision } from '../permission.service';
 import { createPrescription, createReferral, type PrescriptionItemInput, type ReferralInput } from '../clinical-orders.service';
 import { presentFile, readFile, removeFile, storeFile, type UploadedFile } from '../file.service';
 import {
@@ -328,8 +328,8 @@ const previousAllergyStatus = async (patientUserId: string, exceptConsultationId
   return row ? { allergyStatus: row.status, recordedAt: iso(row.signedAt), consultationId: row.consultationId } : null;
 };
 
-const previousConsultations = async (patientUserId: string, exceptConsultationId: string) => {
-  const rows = await db
+const previousConsultations = async (patientUserId: string, exceptConsultationId: string, decision: Decision) => {
+  const all = await db
     .select({ c: consultations, date: appointments.scheduledDate, first: userProfiles.firstName, last: userProfiles.lastName })
     .from(consultations)
     .leftJoin(appointments, eq(appointments.appointmentId, consultations.appointmentId))
@@ -338,6 +338,8 @@ const previousConsultations = async (patientUserId: string, exceptConsultationId
     .where(and(eq(consultations.patientId, patientUserId), ne(consultations.consultationId, exceptConsultationId), eq(consultations.status, 'signed')))
     .orderBy(desc(consultations.signedAt))
     .limit(20);
+  // PF13: facility-only staff see the consultations of their facilities only.
+  const rows = all.filter((r) => recordInScope(decision, r.c.facilityId));
   return Promise.all(
     rows.map(async (r) => {
       const form = await formOf(r.c);
@@ -365,6 +367,7 @@ export interface ViewOptions {
 export const getConsultation = async (actor: Actor, consultationId: string, options: ViewOptions = {}) => {
   const c = await consultationRow(consultationId);
   const decision = await assertFileView(actor, c.patientId);
+  await assertRecordInScope(actor, decision, c.facilityId, { consultationId });
   const patientSide = isPatientSide(decision);
   const ownDoctorId = actor.userType === 'doctor' ? (await db.select({ id: doctors.doctorId }).from(doctors).where(eq(doctors.userId, actor.userId)).limit(1))[0]?.id ?? null : null;
   const isAuthor = ownDoctorId !== null && ownDoctorId === c.doctorId;
@@ -379,7 +382,7 @@ export const getConsultation = async (actor: Actor, consultationId: string, opti
     header(c),
     linkedOrders(form).then((o) => (patientSide ? { ...o, prescriptions: o.prescriptions.filter((p) => p.status !== 'draft') } : o)),
     additionsOf(c.consultationId),
-    previousConsultations(c.patientId, c.consultationId),
+    previousConsultations(c.patientId, c.consultationId, decision),
     canWrite ? earlierRecords(c.patientId) : Promise.resolve([]),
     canWrite ? previousAllergyStatus(c.patientId, c.consultationId) : Promise.resolve(null),
   ]);
@@ -439,7 +442,8 @@ export const startConsultation = async (actor: Actor, appointmentId: string) => 
   }
   const inserted = await db
     .insert(consultations)
-    .values({ appointmentId, patientId: appt.patientId, doctorId: appt.doctorId, finalNotes: '', status: 'draft', startedBy: actor.userId, draftSavedAt: new Date() })
+    // PF13: the consultation belongs to the visit's clinic (the booking's facility, else the doctor's).
+    .values({ appointmentId, patientId: appt.patientId, doctorId: appt.doctorId, facilityId: appt.facilityId ?? (await clinicianFacility(actor.userId)), finalNotes: '', status: 'draft', startedBy: actor.userId, draftSavedAt: new Date() })
     .onConflictDoNothing({ target: consultations.appointmentId })
     .returning({ id: consultations.consultationId });
   if (inserted[0]) return { created: true, consultationId: inserted[0].id };
@@ -784,7 +788,7 @@ const link = async (actor: Actor, consultationId: string, kind: ConsultationLink
 
 export const addPrescription = async (actor: Actor, consultationId: string, input: { items: PrescriptionItemInput[]; notes?: string }) => {
   const c = await openForWriting(actor, consultationId);
-  const created = await createPrescription(actor, { patientUserId: c.patientId, items: input.items, notes: input.notes });
+  const created = await createPrescription(actor, { patientUserId: c.patientId, items: input.items, notes: input.notes, facilityId: c.facilityId });
   await link(actor, consultationId, 'prescription', created.prescriptionId);
   return created;
 };
@@ -921,6 +925,7 @@ export const addAddition = async (actor: Actor, consultationId: string, input: {
 export const openConsultationFile = async (actor: Actor, consultationId: string, fileId: string) => {
   const c = await consultationRow(consultationId);
   const decision = await assertFileView(actor, c.patientId);
+  await assertRecordInScope(actor, decision, c.facilityId, { consultationId, fileId });
   const [own] = actor.userType === 'doctor' ? await db.select({ id: doctors.doctorId }).from(doctors).where(eq(doctors.userId, actor.userId)).limit(1) : [];
   if (c.status !== 'signed' && own?.id !== c.doctorId) {
     throw new AuthorizationError(isPatientSide(decision) ? 'This consultation is not finished yet' : 'This consultation is a draft of another doctor');
@@ -989,8 +994,8 @@ export interface FileOptions extends ViewOptions {
   limit?: number;
 }
 
-const consultationSummaries = async (patientUserId: string, viewer: { patientSide: boolean; ownDoctorId: string | null }) => {
-  const rows = await db
+const consultationSummaries = async (patientUserId: string, viewer: { patientSide: boolean; ownDoctorId: string | null; decision: Decision }) => {
+  const all = await db
     .select({ c: consultations, date: appointments.scheduledDate, time: appointments.scheduledTime, type: appointments.appointmentType, first: userProfiles.firstName, last: userProfiles.lastName, specialty: doctors.specialty })
     .from(consultations)
     .leftJoin(appointments, eq(appointments.appointmentId, consultations.appointmentId))
@@ -998,6 +1003,8 @@ const consultationSummaries = async (patientUserId: string, viewer: { patientSid
     .leftJoin(userProfiles, eq(userProfiles.userId, doctors.userId))
     .where(eq(consultations.patientId, patientUserId))
     .orderBy(desc(sql`coalesce(${consultations.signedAt}, ${consultations.createdAt})`));
+  // PF13: facility-only staff see the consultations of their facilities only.
+  const rows = all.filter((r) => recordInScope(viewer.decision, r.c.facilityId));
   const additionCounts = rows.length
     ? await db
         .select({ id: consultationAdditions.consultationId, n: sql<number>`count(*)::int` })
@@ -1033,14 +1040,14 @@ const consultationSummaries = async (patientUserId: string, viewer: { patientSid
 type TimelineEntry = { kind: string; id: string; at: string | null; title: string; status: string | null; consultationId: string | null };
 
 /** EMR-2: every consultation, care and treatment, newest first. */
-const careTimeline = async (patientUserId: string, viewer: { patientSide: boolean; actorUserId: string }, limit: number): Promise<TimelineEntry[]> => {
+const careTimeline = async (patientUserId: string, viewer: { patientSide: boolean; actorUserId: string; decision: Decision }, limit: number): Promise<TimelineEntry[]> => {
   const links = await db
-    .select({ kind: consultationLinks.kind, refId: consultationLinks.refId, consultationId: consultationLinks.consultationId })
+    .select({ kind: consultationLinks.kind, refId: consultationLinks.refId, consultationId: consultationLinks.consultationId, facilityId: consultations.facilityId })
     .from(consultationLinks)
     .innerJoin(consultations, eq(consultations.consultationId, consultationLinks.consultationId))
     .where(eq(consultations.patientId, patientUserId));
   const consultationOf = (kind: string, id: string) => links.find((l) => l.kind === kind && l.refId === id)?.consultationId ?? null;
-  const [rx, refs, orders, plans, additions] = await Promise.all([
+  const [rxAll, refsAll, ordersAll, plans, additionsAll] = await Promise.all([
     db
       .select()
       .from(prescriptions)
@@ -1051,13 +1058,22 @@ const careTimeline = async (patientUserId: string, viewer: { patientSide: boolea
     db.select().from(labOrders).where(eq(labOrders.patientUserId, patientUserId)).orderBy(desc(labOrders.createdAt)).limit(limit),
     db.execute(sql`SELECT plan_id, title, status, updated_at FROM care_plans WHERE patient_user_id = ${patientUserId} ORDER BY updated_at DESC LIMIT ${limit}`),
     db
-      .select({ id: consultationAdditions.additionId, consultationId: consultationAdditions.consultationId, at: consultationAdditions.createdAt, author: consultationAdditions.authorName })
+      .select({ id: consultationAdditions.additionId, consultationId: consultationAdditions.consultationId, at: consultationAdditions.createdAt, author: consultationAdditions.authorName, facilityId: consultations.facilityId })
       .from(consultationAdditions)
       .innerJoin(consultations, eq(consultations.consultationId, consultationAdditions.consultationId))
       .where(eq(consultations.patientId, patientUserId))
       .orderBy(desc(consultationAdditions.createdAt))
       .limit(limit),
   ]);
+  // PF13: facility-only staff see what was written at their facilities: prescriptions by their facility, referrals
+  // sent from or to it, lab orders sent to it or linked to one of its consultations, additions to its consultations.
+  // Care plans are the patient's ongoing plan and stay visible to every clinical reader.
+  const inScope = (facilityId: string | null | undefined) => recordInScope(viewer.decision, facilityId);
+  const linkedInScope = (kind: string, id: string) => links.some((l) => l.kind === kind && l.refId === id && inScope(l.facilityId));
+  const rx = rxAll.filter((p) => inScope(p.facilityId) || linkedInScope('prescription', p.prescriptionId));
+  const refs = refsAll.filter((r) => inScope(r.fromFacilityId) || inScope(r.toFacilityId) || linkedInScope('referral', r.referralId));
+  const orders = ordersAll.filter((o) => inScope(o.facilityId) || linkedInScope('lab_order', o.orderId));
+  const additions = additionsAll.filter((a) => inScope(a.facilityId));
   const planRows = ((plans as unknown as { rows?: unknown[] }).rows ?? (plans as unknown as unknown[])) as { plan_id: string; title: string; status: string; updated_at: string }[];
   const entries: TimelineEntry[] = [
     ...rx.map((p) => ({
@@ -1130,8 +1146,8 @@ export const getPatientFile = async (actor: Actor, patientUserId: string, option
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
   const [ident, consultationList, timeline, history, reported, canWrite, canWriteVitals, lastAllergy] = await Promise.all([
     identification(patientUserId, decision.relations),
-    consultationSummaries(patientUserId, { patientSide, ownDoctorId }),
-    careTimeline(patientUserId, { patientSide, actorUserId: actor.userId }, limit),
+    consultationSummaries(patientUserId, { patientSide, ownDoctorId, decision }),
+    careTimeline(patientUserId, { patientSide, actorUserId: actor.userId, decision }, limit),
     patientHistory(patientUserId),
     can(actor, 'patient_reported.view', patientUserId).then((d) => (d.allowed ? patientReported(patientUserId) : null)),
     mayWriteFile(actor, patientUserId),

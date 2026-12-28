@@ -1,4 +1,4 @@
-import { eq, and, like, or, sql } from 'drizzle-orm';
+import { eq, and, inArray, like, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../config/database';
 import { users, userProfiles, doctors, appointments, consultations } from '../db/schemas';
@@ -72,6 +72,8 @@ export class ConsultationService {
       appointmentId,
       patientId: appointment[0].patientId,
       doctorId,
+      // PF13: the visit's clinic (the booking's facility, else the doctor's).
+      facilityId: appointment[0].facilityId ?? (await db.select({ f: doctors.facilityId }).from(doctors).where(eq(doctors.doctorId, doctorId)).limit(1))[0]?.f ?? null,
       finalNotes: finalNotes ?? '',
       interimNotes: interimNotes ?? null,
       createdAt: new Date(),
@@ -82,7 +84,8 @@ export class ConsultationService {
   }
 
   // List consultations with filters
-  async listConsultations(filters: ConsultationFilters) {
+  /** `facilityIds` (set by the server only, PF13): limit to these facilities' consultations. */
+  async listConsultations(filters: ConsultationFilters & { facilityIds?: string[] | null }) {
     const {
       patientId,
       doctorId,
@@ -100,6 +103,7 @@ export class ConsultationService {
         appointmentId: consultations.appointmentId,
         patientId: consultations.patientId,
         doctorId: consultations.doctorId,
+        facilityId: consultations.facilityId,
         finalNotes: consultations.finalNotes,
         interimNotes: consultations.interimNotes,
         createdAt: consultations.createdAt,
@@ -141,6 +145,11 @@ export class ConsultationService {
 
     if (appointmentId) {
       conditions.push(eq(consultations.appointmentId, appointmentId));
+    }
+
+    // PF13: facility-only staff list the consultations of their own facilities only.
+    if (filters.facilityIds) {
+      conditions.push(filters.facilityIds.length ? inArray(consultations.facilityId, filters.facilityIds) : sql`false`);
     }
 
     if (startDate) {
@@ -229,6 +238,7 @@ export class ConsultationService {
         appointmentId: consultations.appointmentId,
         patientId: consultations.patientId,
         doctorId: consultations.doctorId,
+        facilityId: consultations.facilityId,
         finalNotes: consultations.finalNotes,
         interimNotes: consultations.interimNotes,
         createdAt: consultations.createdAt,
@@ -266,6 +276,8 @@ export class ConsultationService {
       appointmentId: consultation.appointmentId,
       patientId: consultation.patientId,
       doctorId: consultation.doctorId,
+      // PF13: where it was written (the access check uses it).
+      facilityId: consultation.facilityId,
       notes: consultation.finalNotes,
       finalNotes: consultation.finalNotes,
       interimNotes: consultation.interimNotes,
@@ -347,11 +359,15 @@ export class ConsultationService {
   }
 
   // Get patient consultation history
-  async getPatientConsultationHistory(patientId: string, filters: Pick<PatientConsultationHistory, 'page' | 'limit' | 'includeNotes'>) {
+  async getPatientConsultationHistory(
+    patientId: string,
+    filters: Pick<PatientConsultationHistory, 'page' | 'limit' | 'includeNotes'> & { facilityIds?: string[] | null },
+  ) {
     return this.listConsultations({
       patientId,
       page: filters.page,
       limit: filters.limit,
+      facilityIds: filters.facilityIds ?? null,
     });
   }
 

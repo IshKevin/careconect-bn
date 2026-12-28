@@ -26,6 +26,7 @@ import { activeMedicines, allergiesOf, careTeamDoctors, presentMessage, recentRe
 import { MEASUREMENT_TYPES } from './measurement.service';
 import { notify } from './notify.service';
 import { addToCareTeam, assertVerified, nameOf } from './professional.service';
+import { clinicianFacility } from './permission.service';
 
 // Isano treatment requests: "the AI prepares, the doctor chooses".
 // The patient asks from a session; the request carries the session summary (AI-made only when the
@@ -461,10 +462,12 @@ export const prescribeForRequest = async (actor: Actor, requestId: string) => {
   const notes = items.length
     ? `From a treatment request (Isano). Pre-filled from protocol ${r.proposal!.protocol?.id} (${r.proposal!.content}${r.proposal!.draft ? ', DRAFT' : ''}): check and change before signing.`
     : 'From a treatment request (Isano).';
+  // PF13: the prescriber's facility (NULL for an independent doctor).
+  const facilityId = await clinicianFacility(actor.userId);
   const prescriptionId = await db.transaction(async (tx) => {
     const [p] = await tx
       .insert(prescriptions)
-      .values({ patientUserId: r.patientUserId, prescriberUserId: actor.userId, items, notes, catalogVersion: `${catalog.id}@${catalog.version}` })
+      .values({ patientUserId: r.patientUserId, prescriberUserId: actor.userId, facilityId, items, notes, catalogVersion: `${catalog.id}@${catalog.version}` })
       .returning({ id: prescriptions.prescriptionId });
     const [u] = await tx
       .update(treatmentRequests)

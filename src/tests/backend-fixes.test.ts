@@ -1,5 +1,5 @@
 // Backend fixes found by the screen builds (28 Dec 2026): app attribution, payment panel by registered
-// telephone, and no clinical free text in the platform admin's safety review list.
+// telephone, and platform admins' full view of safety events, with every patient shown audited.
 
 const planted = 'PLANTED-CLINICAL-TEXT severe chest pain, suspected MI';
 const tableRows = new Map<unknown, unknown[]>();
@@ -21,9 +21,17 @@ jest.mock('../config/database', () => {
   };
 });
 jest.mock('../services/professional.service', () => ({ nameOf: async () => 'Demo Person' }));
+const auditRows: { action: string; details: Record<string, unknown> }[] = [];
+jest.mock('../services/audit.service', () => ({
+  recordAuditEvent: async (input: { action: string; details: Record<string, unknown> }) => {
+    auditRows.push(input);
+    return `log-${auditRows.length}`;
+  },
+  finishAuditEvent: async () => undefined,
+}));
 
 import { aiFeedback, clinicalAssessments, clinicalCaseEvents, emergencyCases, prescriptions, referrals } from '../db/schemas';
-import { APP_HEADER, appFromHeaders } from '../services/oversight/classify';
+import { APP_HEADER, appFromHeaders, describe as describeAction } from '../services/oversight/classify';
 import { currentContext, requestContext, withContextApp } from '../utils/request-context';
 import { paymentWaySchema } from '../services/booking-billing.service';
 import { listSafetyEvents } from '../services/safety-review.service';
@@ -71,26 +79,36 @@ describe('payment panel: the registered telephone by reference', () => {
   });
 });
 
-describe('safety reviews: no clinical free text for the platform admin', () => {
+describe('safety reviews: full detail for platform admins, every patient shown audited', () => {
   beforeAll(() => {
     const at = new Date('2026-12-20T10:00:00Z');
     tableRows.set(emergencyCases, [{ caseId: 'e1', patientUserId: 'p1', closedAt: at, level: 'critical', status: 'closed', outcome: planted, cancelReason: planted, closedBy: 'u1' }]);
     tableRows.set(aiFeedback, [{ f: { feedbackId: 'f1', action: 'rejected', comment: planted, createdAt: at, clinicianUserId: 'u2' }, patientUserId: 'p1', capability: 'intake_summary' }]);
-    tableRows.set(clinicalAssessments, [{ assessmentId: 'a1', patientUserId: 'p1', createdAt: at, amendmentReason: planted, authorUserId: 'u3' }]);
-    tableRows.set(prescriptions, [{ prescriptionId: 'rx1', patientUserId: 'p1', cancelledAt: at, cancelReason: planted, cancelledBy: 'u3' }]);
+    tableRows.set(clinicalAssessments, [{ assessmentId: 'a1', patientUserId: 'p2', createdAt: at, amendmentReason: planted, authorUserId: 'u3' }]);
+    tableRows.set(prescriptions, [{ prescriptionId: 'rx1', patientUserId: 'p2', cancelledAt: at, cancelReason: planted, cancelledBy: 'u3' }]);
     tableRows.set(clinicalCaseEvents, [{ eventId: 'c1', createdAt: at, data: { reason: planted }, actorUserId: 'u3' }]);
-    tableRows.set(referrals, [{ referralId: 'rf1', patientUserId: 'p1', respondedAt: at, updatedAt: at, responseNote: planted, respondedBy: 'u4' }]);
+    tableRows.set(referrals, [{ referralId: 'rf1', patientUserId: 'p3', respondedAt: at, updatedAt: at, responseNote: planted, respondedBy: 'u4' }]);
   });
 
-  it('lists every kind of event, saying what happened but never the clinical text', async () => {
-    const events = await listSafetyEvents({ reviewed: 'all' });
-    expect(events.map((e) => e.eventType).sort()).toEqual(
-      ['ai_summary_rejected', 'assessment_amended', 'case_escalated', 'emergency_case', 'prescription_cancelled', 'referral_declined'].sort(),
-    );
-    const text = JSON.stringify(events);
-    expect(text).not.toContain('PLANTED');
-    expect(text).not.toContain('chest pain');
-    expect(text).not.toContain('critical');
-    expect(events.find((e) => e.eventType === 'prescription_cancelled')?.summary).toBe('Signed prescription cancelled (reason kept in the clinical record)');
+  it('returns the clinical detail and logs one safety_review.viewed row per patient, with ids only', async () => {
+    auditRows.length = 0;
+    const events = await listSafetyEvents({ reviewed: 'all' }, { userId: 'admin1', userType: 'admin' });
+    expect(events).toHaveLength(6);
+    expect(events.find((e) => e.eventType === 'prescription_cancelled')?.summary).toBe(`Signed prescription cancelled: ${planted}`);
+    expect(events.find((e) => e.eventType === 'emergency_case')?.summary).toContain('critical emergency closed');
+    // p1, p2, p3 and one row for the event without a patient.
+    expect(auditRows.map((r) => r.details.subjectUserId ?? null).sort()).toEqual(['p1', 'p2', 'p3', null].sort());
+    expect(auditRows.every((r) => r.action === 'safety_review.viewed')).toBe(true);
+    expect(JSON.stringify(auditRows)).not.toContain('PLANTED');
+  });
+
+  it('writes no audit row when called without a viewer (internal use)', async () => {
+    auditRows.length = 0;
+    await listSafetyEvents({ reviewed: 'all' });
+    expect(auditRows).toHaveLength(0);
+  });
+
+  it('reads as "viewed safety review" in the owner feed, under record access', () => {
+    expect(describeAction('safety_review.viewed')).toMatchObject({ category: 'record_access', verb: 'viewed', object: 'safety review' });
   });
 });

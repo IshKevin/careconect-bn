@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { db } from '../config/database';
 import { appointments, consultations, doctors, invoices, users } from '../db/schemas';
 import { AuthorizationError } from '../utils/errors';
-import { can, guardianScope, isPlatformAdminType } from './permission.service';
+import { can, guardianScope, isPlatformAdminType, recordInScope } from './permission.service';
 
 // Thin, long-standing helpers that every module already calls. Since the physician demo changes they
 // all ask the permission engine (permission.service.ts), so the "who can see what" matrix lives in one
@@ -97,17 +97,18 @@ export const assertCanViewInvoice = async (
 };
 
 // Consultations are part of the clinical file: the same rule as medical records.
+// PF13: facility-only staff open the consultations of their own facilities only.
 export const canViewConsultation = async (
   user: AccessRequester,
-  consultation: { patientId?: string | null; doctorId?: string | null },
+  consultation: { patientId?: string | null; doctorId?: string | null; facilityId?: string | null },
 ): Promise<boolean> => {
   if (!consultation.patientId) return false;
-  return canReadMedicalRecord(user, consultation.patientId);
+  return recordInScope(await can(user, 'clinical.view', consultation.patientId), consultation.facilityId);
 };
 
 export const assertCanViewConsultation = async (
   user: AccessRequester,
-  consultation: { patientId?: string | null; doctorId?: string | null },
+  consultation: { patientId?: string | null; doctorId?: string | null; facilityId?: string | null },
 ): Promise<void> => {
   if (!(await canViewConsultation(user, consultation))) {
     throw new AuthorizationError('You do not have permission to view this consultation');

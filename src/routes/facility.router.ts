@@ -1,3 +1,4 @@
+import { getAppointmentRules, setAppointmentRules } from '../services/facility-rules.service';
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/authMiddleware';
@@ -209,6 +210,15 @@ router.patch('/:facilityId/profile', requireAuth, auditActivity, handle(async (r
   const result = await updateFacilityProfile(actor(req), id(req, 'facilityId'), parse(profileSchema, req.body) as ProfileInput);
   res.locals.auditChanges = result.changes;
   return { ...result.facility, changed: Object.keys(result.changes) };
+}));
+
+// PC03: the facility's own cut-off for patients changing or cancelling appointments (null = platform default).
+const appointmentRulesSchema = z.object({ patientChangeCutoffHours: z.number().int().min(0).max(72).nullable() }).strict();
+router.get('/:facilityId/appointment-rules', requireAuth, handle((req) => getAppointmentRules(actor(req), id(req, 'facilityId'))));
+router.put('/:facilityId/appointment-rules', requireAuth, auditActivity, handle(async (req, res) => {
+  const result = await setAppointmentRules(actor(req), id(req, 'facilityId'), parse(appointmentRulesSchema, req.body) as { patientChangeCutoffHours: number | null });
+  res.locals.auditChanges = result.changes;
+  return result.rules;
 }));
 
 // FA06: services.

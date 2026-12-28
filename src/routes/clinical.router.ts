@@ -405,7 +405,8 @@ router.post(
   auditActivity,
   wrap((req) => reviewProfileChange(me(req).userId, id(req, 'requestId'), parse(z.object({ decision: z.enum(['approved', 'rejected']), notes: z.string().trim().max(1000).optional() }), req.body) as never)),
 );
-router.get('/admin/safety-events', requireAuth, requireAdmin, wrap((req) => listSafetyEvents(parse(z.object({ reviewed: z.enum(['yes', 'no', 'all']).optional() }), req.query) as never)));
+// Platform admins see safety events in full (owner decision 29 Dec 2026): the list view and each patient shown are audited.
+router.get('/admin/safety-events', requireAuth, requireAdmin, auditRead, wrap((req) => listSafetyEvents(parse(z.object({ reviewed: z.enum(['yes', 'no', 'all']).optional() }), req.query) as never, me(req))));
 router.post(
   '/admin/safety-events/review',
   requireAuth,

@@ -384,3 +384,53 @@ export const permissionsFor = async (actor: PermissionActor, patientUserId: stri
     identityFields: identityFieldsFor(relations),
   };
 };
+
+// ---------------------------------------------------------------------------------------------------
+// PF13: facility isolation of clinical records (migration 0040). Consultations, cases, assessments,
+// prescriptions and clinical tasks carry the facility where they were written (NULL = none). A relation that
+// exists only because of a facility (a nurse at a facility where the patient is booked; pharmacist, lab,
+// reception and facility admin are facility-bound too) reaches only the records of the facilities in
+// decision.facilityIds. Personal relations (self, guardian, treating doctor, care-team nurse) follow the patient
+// across facilities, so continuity of care is kept. Records with no facility are not shown to facility-only staff.
+// ---------------------------------------------------------------------------------------------------
+
+export const FACILITY_SCOPED_RELATIONS: readonly Relation[] = ['facility_nurse', 'pharmacist', 'lab', 'reception', 'facility_admin'];
+
+/** Does an allowed decision reach a record written at `recordFacilityId`? */
+export const recordInScope = (decision: Decision, recordFacilityId: string | null | undefined): boolean => {
+  if (!decision.allowed) return false;
+  const granting = decision.relations.filter((r) => MATRIX[decision.action].includes(r));
+  if (granting.some((r) => !FACILITY_SCOPED_RELATIONS.includes(r))) return true;
+  return Boolean(recordFacilityId) && decision.facilityIds.includes(recordFacilityId as string);
+};
+
+/** Keeps only the records the decision reaches. */
+export const recordsInScope = <T>(decision: Decision, records: T[], facilityOf: (record: T) => string | null | undefined): T[] =>
+  records.filter((r) => recordInScope(decision, facilityOf(r)));
+
+export const OTHER_FACILITY_MESSAGE =
+  'This record belongs to another facility. Only staff of that facility, or the patient’s treating doctor or care team, can open it';
+
+/** Throws 403 (and logs the refusal) when the record is outside the decision's facilities. */
+export const assertRecordInScope = async (
+  actor: PermissionActor,
+  decision: Decision,
+  recordFacilityId: string | null | undefined,
+  details: Record<string, unknown> = {},
+): Promise<void> => {
+  if (recordInScope(decision, recordFacilityId)) return;
+  await logAccess(actor, { ...decision, allowed: false, reason: 'record of another facility' }, { ...details, recordFacilityId: recordFacilityId ?? null });
+  throw new AuthorizationError(OTHER_FACILITY_MESSAGE);
+};
+
+/** The facility a clinician writes records for: their doctor profile's facility (NULL for independent doctors). */
+export const clinicianFacility = async (userId: string): Promise<string | null> => {
+  const [row] = await rows<{ facility_id: string | null }>(sql`SELECT facility_id FROM doctors WHERE user_id = ${userId} LIMIT 1`);
+  return row?.facility_id ?? null;
+};
+
+/** The facilities a decision is limited to, or null when a personal relation reaches every record. */
+export const scopeFacilities = (decision: Decision): string[] | null => {
+  const granting = decision.relations.filter((r) => MATRIX[decision.action].includes(r));
+  return granting.some((r) => !FACILITY_SCOPED_RELATIONS.includes(r)) ? null : decision.facilityIds;
+};

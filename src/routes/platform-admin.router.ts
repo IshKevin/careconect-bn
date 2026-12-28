@@ -148,7 +148,8 @@ const incidentInput = z.object({
 }).strict();
 
 platformAdminRouter.get('/incidents/counts', ...admin, auditActivity, wrap(() => incidentCounts()));
-platformAdminRouter.get('/incidents', ...admin, auditActivity, wrap((req) => listIncidents(actor(req), parse(z.object({
+// Titles can describe care, so opening the list is audited too (auditRead).
+platformAdminRouter.get('/incidents', ...admin, auditRead, wrap((req) => listIncidents(actor(req), parse(z.object({
   status: z.enum([...INCIDENT_STATUSES, 'open']).optional(),
   severity: z.enum(INCIDENT_SEVERITIES).optional(),
   mine: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),

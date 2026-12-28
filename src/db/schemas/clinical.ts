@@ -64,6 +64,8 @@ export const clinicalCases = pgTable('clinical_cases', {
   patientUserId: uuid('patient_user_id').notNull().references(() => users.userId, { onDelete: 'cascade' }),
   source: varchar('source', { length: 20 }).$type<'intake' | 'referral' | 'clinician'>().notNull(),
   sourceRef: uuid('source_ref'),
+  // PF13 (migration 0040): where it was written; NULL = no facility.
+  facilityId: uuid('facility_id').references(() => facilities.facilityId, { onDelete: 'set null' }),
   title: varchar('title', { length: 300 }).notNull(),
   urgency: varchar('urgency', { length: 20 }).$type<Urgency>().notNull().default('routine'),
   status: varchar('status', { length: 20 }).$type<ClinicalCaseStatus>().notNull().default('new'),
@@ -100,6 +102,8 @@ export const clinicalAssessments = pgTable('clinical_assessments', {
   assessmentId: uuid('assessment_id').primaryKey().defaultRandom(),
   patientUserId: uuid('patient_user_id').notNull().references(() => users.userId, { onDelete: 'cascade' }),
   caseId: uuid('case_id').references(() => clinicalCases.caseId),
+  // PF13 (migration 0040): where it was written; NULL = no facility.
+  facilityId: uuid('facility_id').references(() => facilities.facilityId, { onDelete: 'set null' }),
   authorUserId: uuid('author_user_id').notNull().references(() => users.userId),
   findings: text('findings').notNull(),
   diagnoses: jsonb('diagnoses').$type<Diagnosis[]>().notNull().default([]),
@@ -127,6 +131,8 @@ export const prescriptions = pgTable('prescriptions', {
   patientUserId: uuid('patient_user_id').notNull().references(() => users.userId, { onDelete: 'cascade' }),
   prescriberUserId: uuid('prescriber_user_id').notNull().references(() => users.userId),
   caseId: uuid('case_id').references(() => clinicalCases.caseId),
+  // PF13 (migration 0040): where it was written; NULL = no facility.
+  facilityId: uuid('facility_id').references(() => facilities.facilityId, { onDelete: 'set null' }),
   status: varchar('status', { length: 20 }).$type<'draft' | 'signed' | 'cancelled'>().notNull().default('draft'),
   items: jsonb('items').$type<PrescriptionItem[]>().notNull(),
   notes: varchar('notes', { length: 1000 }),
@@ -176,6 +182,8 @@ export const clinicalTasks = pgTable('clinical_tasks', {
   taskId: uuid('task_id').primaryKey().defaultRandom(),
   patientUserId: uuid('patient_user_id').references(() => users.userId, { onDelete: 'cascade' }),
   caseId: uuid('case_id').references(() => clinicalCases.caseId),
+  // PF13 (migration 0040): the case's facility; NULL = no facility.
+  facilityId: uuid('facility_id').references(() => facilities.facilityId, { onDelete: 'set null' }),
   kind: varchar('kind', { length: 20 }).$type<TaskKind>().notNull(),
   title: varchar('title', { length: 300 }).notNull(),
   details: varchar('details', { length: 2000 }),
