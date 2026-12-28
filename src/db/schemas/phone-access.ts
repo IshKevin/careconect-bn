@@ -1,7 +1,7 @@
 import { boolean, integer, pgTable, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
 import { users } from './users';
 
-// Migration 0029. Sign-in by SMS code (patients and sponsors) and USSD access for basic phones.
+// Migration 0029. Sign-in by SMS code (patients) and USSD access for basic phones.
 
 export type PhoneCodePurpose = 'sign_in' | 'reset';
 

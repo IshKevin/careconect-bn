@@ -39,16 +39,18 @@ export const listInvoices = async (req: Request, res: Response, next: NextFuncti
     try {
         const filters = { ...(req.query as any) };
         const user = req.user!;
-        if (user.userType === 'patient' || user.userType === 'sponsor') {
-            // Patients see their own invoices; sponsors must name a patient they have an active link to.
-            const patientId = filters.patientId ?? (user.userType === 'patient' ? user.userId : undefined);
-            if (!patientId) throw new AuthorizationError('patientId is required');
+        if (user.userType === 'patient') {
+            // Patients see their own invoices, or those of a person they are guardian or caregiver for.
+            const patientId = filters.patientId ?? user.userId;
             await assertCanActForPatient(user, patientId);
             filters.patientId = patientId;
         } else if (user.userType === 'doctor') {
             const doctorId = await getDoctorIdForUser(user.userId);
             if (!doctorId) throw new AuthorizationError('No doctor profile for this account');
             filters.doctorId = doctorId;
+        } else if (user.userType !== 'admin' && user.userType !== 'super_admin') {
+            // Nurses and facility staff: clinic billing uses its facility's own invoice list (PF13).
+            throw new AuthorizationError('Use your facility’s invoice list');
         }
         const result = await invoiceService.listInvoices(filters);
         res.json({ success: true, data: result.invoices, pagination: result.pagination, requestId: req.requestId });

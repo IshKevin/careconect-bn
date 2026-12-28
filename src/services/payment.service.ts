@@ -11,7 +11,6 @@ import { AuthorizationError, ConflictError, NotFoundError, PaymentError, Validat
 import { PesapalClient, PesapalTransactionStatus } from './pesapal.client';
 import { emailService } from './email.service';
 import { assertEmailVerified, canActForPatient } from './access.service';
-import { webLink } from './site-url';
 import { defineJob, enqueue } from './jobs.service';
 import { MtnMomoClient } from './mobile-money/mtn-momo.client';
 import { AirtelMoneyClient } from './mobile-money/airtel-money.client';
@@ -173,7 +172,7 @@ export class PaymentService {
 
     await assertEmailVerified(requester.userId);
     if (!(await canActForPatient(requester, invoice.patientId))) {
-      throw new AuthorizationError('You can only pay invoices for yourself or a patient you sponsor');
+      throw new AuthorizationError('You can only pay invoices for yourself or a patient you are guardian for');
     }
     if (invoice.invoiceStatus === 'paid') throw new ValidationError('Invoice is already paid');
     if (invoice.invoiceStatus === 'cancelled' || invoice.invoiceStatus === 'refunded') {
@@ -184,19 +183,18 @@ export class PaymentService {
     const amount = Number(due);
     if (!(amount > 0)) throw new ValidationError('There is nothing to pay on this invoice');
 
-    // The person paying fills in Pesapal's checkout: the patient, or the sponsor paying on their behalf.
+    // The person paying fills in Pesapal's checkout: the patient, or their guardian paying for them.
     const [payer] = await db
       .select({ email: users.email, phoneNumber: users.phoneNumber, firstName: userProfiles.firstName, lastName: userProfiles.lastName })
       .from(users)
       .leftJoin(userProfiles, eq(userProfiles.userId, users.userId))
-      .where(eq(users.userId, requester.userType === 'sponsor' ? requester.userId : invoice.patientId))
+      .where(eq(users.userId, requester.userId !== invoice.patientId && requester.userType === 'patient' ? requester.userId : invoice.patientId))
       .limit(1);
     if (!payer) throw new NotFoundError('Patient');
     const billingAddress = pesapalBillingAddress(payer);
 
-    // After checkout Pesapal sends the browser back here. Sponsors cannot open patient pages, so they get their own.
-    const callbackUrl =
-      requester.userType === 'sponsor' ? webLink('/sponsor/invoices/return') : config.pesapal.callbackUrl;
+    // After checkout Pesapal sends the browser back here.
+    const callbackUrl = config.pesapal.callbackUrl;
 
     const txRef = uuidv4();
     await db.insert(paymentTransactions).values({
@@ -258,7 +256,7 @@ export class PaymentService {
     const [invoice] = await db.select().from(invoices).where(eq(invoices.invoiceId, input.invoiceId)).limit(1);
     if (!invoice) throw new NotFoundError('Invoice');
     if (!(await canActForPatient(requester, invoice.patientId))) {
-      throw new AuthorizationError('You can only pay invoices for yourself or a patient you sponsor');
+      throw new AuthorizationError('You can only pay invoices for yourself or a patient you are guardian for');
     }
 
     const txRef = uuidv4();
@@ -455,14 +453,14 @@ export class PaymentService {
     if (!config.demoPaymentsEnabled) {
       throw new ValidationError('Demo payments are not enabled');
     }
-    if (!['patient', 'sponsor'].includes(requester.userType)) {
-      throw new AuthorizationError('Only patients and their sponsors can make demo payments');
+    if (requester.userType !== 'patient') {
+      throw new AuthorizationError('Only patients and their guardians can make demo payments');
     }
 
     const [invoice] = await db.select().from(invoices).where(eq(invoices.invoiceId, input.invoiceId)).limit(1);
     if (!invoice) throw new NotFoundError('Invoice');
     if (!(await canActForPatient(requester, invoice.patientId))) {
-      throw new AuthorizationError('You can only pay invoices for yourself or a patient you sponsor');
+      throw new AuthorizationError('You can only pay invoices for yourself or a patient you are guardian for');
     }
 
     const txRef = uuidv4();
@@ -537,7 +535,7 @@ export class PaymentService {
     if (!tx) throw new NotFoundError('Payment');
 
     if (!(await canActForPatient(requester, tx.patientId))) {
-      throw new AuthorizationError('You can only view payments for yourself or a patient you sponsor');
+      throw new AuthorizationError('You can only view payments for yourself or a patient you are guardian for');
     }
 
     if (tx.status === 'pending' && tx.orderTrackingId) {

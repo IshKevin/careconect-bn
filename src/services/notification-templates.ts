@@ -365,6 +365,147 @@ const list: NotificationTemplate[] = [
       },
     },
   },
+  // Physician demo changes (BOOK-4, PAY-3, PAY-4, PAY-13, PAY-14, PAY-17, PAY-18): booking service fee, clinic
+  // invoices and mutuelle transfers. The text message is sent straight to the number being billed (the patient or the
+  // payer they named), so these templates list push only; notify() adds the in-app copy. Wording from the owner's report
+  // ("Message wording to start from"), shortened for SMS where it would not fit in two messages. Never symptoms,
+  // diagnosis or specialty (PAY-2); never a request for a PIN or card details (PAY-6, PAY-7).
+  {
+    name: "booking-fee-request",
+    category: "billing",
+    urgency: 'normal',
+    channels: ['push'],
+    publicFields: ["doctorName", "date", "time", "amount", "deadline", "link"],
+    publicFieldReasons: {
+      doctorName: "The owner's booking fee message names the doctor who confirmed (physician demo report, message wording). A name only: never a specialty.",
+      amount: "The amount to pay, in RWF. Says nothing about health.",
+      deadline: "When the booking service fee must be paid to keep the slot (PAY-17). Says nothing about health.",
+    },
+    text: {
+      en: {
+        inApp: { title: "Pay the booking service fee", body: "Dr. {doctorName} has confirmed your visit on {date}, {time}. Pay the {amount} RWF booking service fee by {deadline} to keep your slot. This fee is for IsanoMed's booking service, not for care. You will pay the consultation fee to the clinic at your visit. Your operator's charges may apply." },
+        push: { title: "IsanoMed", body: "Your visit on {date} at {time} is confirmed. Pay the booking service fee to keep your slot." },
+        sms: "IsanoMed: Dr. {doctorName} confirmed your visit {date}, {time}. Pay {amount} RWF booking service fee by {deadline} to keep it: {link} Not for care; you pay the clinic at the visit. Operator charges may apply.",
+      },
+    },
+  },
+  {
+    name: "booking-fee-reminder",
+    category: "billing",
+    urgency: 'normal',
+    channels: ['push'],
+    publicFields: ["date", "time", "amount", "deadline", "link"],
+    publicFieldReasons: {
+      amount: "The amount to pay, in RWF. Says nothing about health.",
+      deadline: "When the booking service fee must be paid to keep the slot (PAY-17). Says nothing about health.",
+    },
+    text: {
+      en: {
+        inApp: { title: "Booking service fee not paid yet", body: "Pay the {amount} RWF booking service fee by {deadline} to keep your visit on {date} at {time}. After that the slot is released. This fee is for IsanoMed's booking service, not for care. Your operator's charges may apply." },
+        push: { title: "IsanoMed", body: "Pay the booking service fee to keep your visit on {date} at {time}." },
+        sms: "IsanoMed reminder: pay the {amount} RWF booking service fee by {deadline} to keep your visit on {date} at {time}: {link} It is not for care. Operator charges may apply.",
+      },
+    },
+  },
+  {
+    name: "booking-released",
+    category: "billing",
+    urgency: 'normal',
+    channels: ['push'],
+    publicFields: ["date", "time"],
+    text: {
+      en: {
+        inApp: { title: "Slot released", body: "The booking service fee for your visit on {date} at {time} was not paid in time, so the slot was released. You can book again, or go to the clinic directly." },
+        push: { title: "IsanoMed", body: "Your slot on {date} at {time} was released because the booking fee was not paid." },
+        sms: "IsanoMed: the booking service fee for your visit on {date} at {time} was not paid in time, so the slot was released. You can book again in the app or go to the clinic directly.",
+      },
+    },
+  },
+  {
+    name: "booking-fee-choice",
+    category: "billing",
+    urgency: 'normal',
+    channels: ['push'],
+    publicFields: ["date", "time"],
+    text: {
+      en: {
+        inApp: { title: "Your visit was cancelled", body: "The clinic cancelled your visit on {date} at {time}. Choose a refund of the booking service fee, or keep it for a new date." },
+        push: { title: "IsanoMed", body: "Your visit on {date} at {time} was cancelled. Choose a refund or a new date." },
+        sms: "IsanoMed: the clinic cancelled your visit on {date} at {time}. Open the app to choose a refund of the booking service fee or a new date.",
+      },
+    },
+  },
+  {
+    name: "clinic-invoice",
+    category: "billing",
+    urgency: 'normal',
+    channels: ['push'],
+    publicFields: ["invoiceNumber", "facilityName", "patientName", "date", "amount", "paymentWay", "link"],
+    publicFieldReasons: {
+      invoiceNumber: "The invoice reference the payer quotes; says nothing about health.",
+      facilityName: "The owner's payment message names the clinic that sends the invoice (physician demo report, PAY-4). Review: a clinic whose name shows a specialty would reveal it (PAY-2).",
+      patientName: "The payment message names whose visit is billed, so a payer named by the patient knows what they pay (PAY-4, PAY-5). No health detail is included.",
+      amount: "The amount to pay, in RWF. Says nothing about health.",
+      paymentWay: "How the invoice is paid (MTN MoMo, Airtel Money, card or bank transfer). Says nothing about health.",
+    },
+    text: {
+      en: {
+        inApp: { title: "Invoice from the clinic", body: "Invoice {invoiceNumber} from {facilityName} for the visit of {patientName} on {date}. Please pay {amount} RWF by {paymentWay}. Your operator's charges may apply. Never share your PIN or card details by phone or message." },
+        push: { title: "IsanoMed", body: "You have a new invoice. Open the app to see it." },
+        sms: "IsanoMed: invoice {invoiceNumber} from {facilityName} for the visit of {patientName} on {date}. Please pay {amount} RWF by {paymentWay}: {link} Operator charges may apply. Never share your PIN or card details.",
+      },
+    },
+  },
+  {
+    name: "clinic-invoice-reminder",
+    category: "billing",
+    urgency: 'normal',
+    channels: ['push'],
+    publicFields: ["invoiceNumber", "amount", "link"],
+    publicFieldReasons: {
+      invoiceNumber: "The invoice reference the payer quotes; says nothing about health.",
+      amount: "The amount to pay, in RWF. Says nothing about health.",
+    },
+    text: {
+      en: {
+        inApp: { title: "Invoice not paid yet", body: "Invoice {invoiceNumber} for {amount} RWF is not paid yet. Your operator's charges may apply. Never share your PIN or card details by phone or message." },
+        push: { title: "IsanoMed", body: "An invoice is not paid yet. Open the app to see it." },
+        sms: "IsanoMed reminder: invoice {invoiceNumber} for {amount} RWF is not paid yet: {link} Operator charges may apply. Never share your PIN or card details.",
+      },
+    },
+  },
+  {
+    name: "transfer-reminder",
+    category: "reminders",
+    urgency: 'normal',
+    channels: ['push'],
+    publicFields: ["date", "time"],
+    text: {
+      en: {
+        inApp: { title: "Bring your transfer", body: "You booked with mutuelle de santé for {date}, {time}. Please request a transfer from your health centre before your visit and bring it with you. A missing transfer does not stop your booking." },
+        push: { title: "IsanoMed", body: "You booked with mutuelle for {date}, {time}. Remember to request your transfer." },
+        sms: "IsanoMed: you booked with mutuelle de santé for {date}, {time}. Please request a transfer from your health centre before your visit and bring it with you.",
+      },
+    },
+  },
+  {
+    name: "payment-received",
+    category: "billing",
+    urgency: 'normal',
+    channels: ['push'],
+    publicFields: ["invoiceNumber", "amount"],
+    publicFieldReasons: {
+      invoiceNumber: "The invoice reference the payer quotes; says nothing about health.",
+      amount: "The amount to pay, in RWF. Says nothing about health.",
+    },
+    text: {
+      en: {
+        inApp: { title: "Payment received", body: "We received {amount} RWF for invoice {invoiceNumber}. Thank you. Your receipt is in the app." },
+        push: { title: "IsanoMed", body: "Your payment was received. Thank you." },
+        sms: "IsanoMed: we received {amount} RWF for invoice {invoiceNumber}. Thank you. Keep this message as your receipt.",
+      },
+    },
+  },
 ];
 
 
@@ -376,6 +517,103 @@ const PUSH_GENERIC_RW = { title: 'IsanoMed', body: 'Ufite amakuru mashya. Fungur
 const PUSH_GENERIC_FR = { title: 'IsanoMed', body: 'Vous avez une nouvelle information. Ouvrez l’application pour la voir.' };
 
 const TRANSLATIONS: Record<string, { rw: Texts; fr: Texts }> = {
+  // Physician demo changes: booking service fee, clinic invoices, transfers (DRAFT translations).
+  "booking-fee-request": {
+    rw: {
+      inApp: { title: "Ishyura amafaranga yo gufata gahunda", body: "Dr. {doctorName} yemeje gahunda yawe yo {date}, saa {time}. Ishyura {amount} RWF y'serivisi yo gufata gahunda bitarenze {deadline} kugira ngo umwanya wawe ugumeho. Aya mafaranga ni aya serivisi ya IsanoMed yo gufata gahunda, si ay'ubuvuzi. Amafaranga yo kwisuzumisha uzayishyura ivuriro igihe uje. Ikiguzi cy'ikigo cy'itumanaho gishobora kwiyongeraho." },
+      push: { title: "IsanoMed", body: "Gahunda yawe yo {date}, saa {time} yemejwe. Ishyura amafaranga yo gufata gahunda kugira ngo umwanya ugumeho." },
+      sms: "IsanoMed: Dr. {doctorName} yemeje gahunda yo {date}, {time}. Ishyura {amount} RWF yo gufata gahunda bitarenze {deadline}: {link} Si ay'ubuvuzi. Ivuriro urayishyura uje. Ikiguzi cy'itumanaho cyakwiyongeraho.",
+    },
+    fr: {
+      inApp: { title: "Payez les frais de réservation", body: "Le Dr {doctorName} a confirmé votre visite du {date}, {time}. Payez les frais de service de réservation de {amount} RWF avant le {deadline} pour garder votre créneau. Ces frais sont pour le service de réservation d'IsanoMed, pas pour les soins. Vous paierez la consultation à la clinique lors de votre visite. Les frais de votre opérateur peuvent s'appliquer." },
+      push: { title: "IsanoMed", body: "Votre visite du {date} à {time} est confirmée. Payez les frais de réservation pour garder votre créneau." },
+      sms: "IsanoMed : Dr {doctorName} confirme votre visite du {date}, {time}. Payez la réservation, {amount} RWF, avant le {deadline} : {link} Pas pour les soins. Clinique payée sur place. Frais d'opérateur possibles.",
+    },
+  },
+  "booking-fee-reminder": {
+    rw: {
+      inApp: { title: "Amafaranga yo gufata gahunda ntarishyurwa", body: "Ishyura {amount} RWF yo gufata gahunda bitarenze {deadline} kugira ngo gahunda yawe yo {date}, saa {time} igumeho. Nyuma y'icyo gihe umwanya urahabwa abandi. Aya mafaranga si ay'ubuvuzi. Ikiguzi cy'itumanaho gishobora kwiyongeraho." },
+      push: { title: "IsanoMed", body: "Ishyura amafaranga yo gufata gahunda kugira ngo gahunda yo {date}, saa {time} igumeho." },
+      sms: "IsanoMed yibutsa: ishyura {amount} RWF yo gufata gahunda bitarenze {deadline} kugira ngo gahunda yo {date}, saa {time} igumeho: {link} Si ay'ubuvuzi. Ikiguzi cy'itumanaho gishobora kwiyongeraho.",
+    },
+    fr: {
+      inApp: { title: "Frais de réservation non payés", body: "Payez les frais de service de réservation de {amount} RWF avant le {deadline} pour garder votre visite du {date} à {time}. Ensuite, le créneau est libéré. Ces frais ne sont pas pour les soins. Les frais de votre opérateur peuvent s'appliquer." },
+      push: { title: "IsanoMed", body: "Payez les frais de réservation pour garder votre visite du {date} à {time}." },
+      sms: "Rappel IsanoMed : payez {amount} RWF de frais de réservation avant le {deadline} pour garder votre visite du {date} à {time} : {link} Pas pour les soins. Frais d'opérateur possibles.",
+    },
+  },
+  "booking-released": {
+    rw: {
+      inApp: { title: "Umwanya wahawe abandi", body: "Amafaranga yo gufata gahunda yo {date}, saa {time} ntiyishyuwe ku gihe, umwanya uhabwa abandi. Ushobora gufata indi gahunda cyangwa ukajya ku ivuriro." },
+      push: { title: "IsanoMed", body: "Umwanya wawe wo {date}, saa {time} wahawe abandi kuko amafaranga yo gufata gahunda atishyuwe." },
+      sms: "IsanoMed: amafaranga yo gufata gahunda yo {date}, saa {time} ntiyishyuwe ku gihe, umwanya uhabwa abandi. Ushobora gufata indi gahunda muri porogaramu cyangwa ukajya ku ivuriro.",
+    },
+    fr: {
+      inApp: { title: "Créneau libéré", body: "Les frais de réservation de votre visite du {date} à {time} n'ont pas été payés à temps : le créneau a été libéré. Vous pouvez réserver de nouveau ou aller directement à la clinique." },
+      push: { title: "IsanoMed", body: "Votre créneau du {date} à {time} a été libéré car les frais de réservation n'ont pas été payés." },
+      sms: "IsanoMed : les frais de réservation de votre visite du {date} à {time} n'ont pas été payés à temps, le créneau a été libéré. Réservez de nouveau dans l'application ou allez à la clinique.",
+    },
+  },
+  "booking-fee-choice": {
+    rw: {
+      inApp: { title: "Gahunda yawe yahagaritswe", body: "Ivuriro ryahagaritse gahunda yawe yo {date}, saa {time}. Hitamo gusubizwa amafaranga yo gufata gahunda cyangwa kuyakoresha ku yindi tariki." },
+      push: { title: "IsanoMed", body: "Gahunda yawe yo {date}, saa {time} yahagaritswe. Hitamo gusubizwa cyangwa indi tariki." },
+      sms: "IsanoMed: ivuriro ryahagaritse gahunda yawe yo {date}, saa {time}. Fungura porogaramu uhitemo gusubizwa amafaranga yo gufata gahunda cyangwa indi tariki.",
+    },
+    fr: {
+      inApp: { title: "Votre visite a été annulée", body: "La clinique a annulé votre visite du {date} à {time}. Choisissez le remboursement des frais de réservation, ou gardez-les pour une nouvelle date." },
+      push: { title: "IsanoMed", body: "Votre visite du {date} à {time} a été annulée. Choisissez un remboursement ou une nouvelle date." },
+      sms: "IsanoMed : la clinique a annulé votre visite du {date} à {time}. Ouvrez l'application pour choisir le remboursement des frais de réservation ou une nouvelle date.",
+    },
+  },
+  "clinic-invoice": {
+    rw: {
+      inApp: { title: "Fagitire y'ivuriro", body: "Fagitire {invoiceNumber} ya {facilityName} y'isuzuma rya {patientName} ryo {date}. Ishyura {amount} RWF ukoresheje {paymentWay}. Ikiguzi cy'ikigo cy'itumanaho gishobora kwiyongeraho. Ntuzigere uha undi PIN cyangwa amakuru y'ikarita yawe kuri telefoni cyangwa mu butumwa." },
+      push: { title: "IsanoMed", body: "Ufite fagitire nshya. Fungura porogaramu uyirebe." },
+      sms: "IsanoMed: fagitire {invoiceNumber} ya {facilityName} y'isuzuma rya {patientName} ryo {date}. Ishyura {amount} RWF ukoresheje {paymentWay}: {link} Ikiguzi cy'itumanaho cyakwiyongeraho. Ntutange PIN cyangwa ikarita.",
+    },
+    fr: {
+      inApp: { title: "Facture de la clinique", body: "Facture {invoiceNumber} de {facilityName} pour la visite de {patientName} le {date}. Veuillez payer {amount} RWF par {paymentWay}. Les frais de votre opérateur peuvent s'appliquer. Ne communiquez jamais votre code PIN ni votre carte par téléphone ou message." },
+      push: { title: "IsanoMed", body: "Vous avez une nouvelle facture. Ouvrez l’application pour la voir." },
+      sms: "IsanoMed : facture {invoiceNumber} de {facilityName}, visite de {patientName} le {date}. Payez {amount} RWF par {paymentWay} : {link} Frais d'opérateur possibles. Ne donnez jamais votre PIN ni votre carte.",
+    },
+  },
+  "clinic-invoice-reminder": {
+    rw: {
+      inApp: { title: "Fagitire itarishyurwa", body: "Fagitire {invoiceNumber} ya {amount} RWF ntiyarishyurwa. Ikiguzi cy'ikigo cy'itumanaho gishobora kwiyongeraho. Ntuzigere uha undi PIN cyangwa amakuru y'ikarita yawe." },
+      push: { title: "IsanoMed", body: "Hari fagitire itarishyurwa. Fungura porogaramu uyirebe." },
+      sms: "IsanoMed yibutsa: fagitire {invoiceNumber} ya {amount} RWF ntiyarishyurwa: {link} Ikiguzi cy'itumanaho gishobora kwiyongeraho. Ntutange PIN cyangwa ikarita.",
+    },
+    fr: {
+      inApp: { title: "Facture non payée", body: "La facture {invoiceNumber} de {amount} RWF n'est pas encore payée. Les frais de votre opérateur peuvent s'appliquer. Ne communiquez jamais votre code PIN ni votre carte." },
+      push: { title: "IsanoMed", body: "Une facture n'est pas encore payée. Ouvrez l’application pour la voir." },
+      sms: "Rappel IsanoMed : la facture {invoiceNumber} de {amount} RWF n'est pas payée : {link} Frais d'opérateur possibles. Ne donnez jamais votre PIN ni votre carte.",
+    },
+  },
+  "transfer-reminder": {
+    rw: {
+      inApp: { title: "Zana transferi yawe", body: "Wafashe gahunda ukoresheje mituweli yo {date}, saa {time}. Saba transferi ku kigo nderabuzima cyawe mbere yo kuza, kandi uyizane. Kutagira transferi ntibibuza gahunda yawe." },
+      push: { title: "IsanoMed", body: "Wafashe gahunda ukoresheje mituweli yo {date}, saa {time}. Wibuke gusaba transferi." },
+      sms: "IsanoMed: wafashe gahunda ukoresheje mituweli yo {date}, saa {time}. Saba transferi ku kigo nderabuzima cyawe mbere yo kuza, kandi uyizane.",
+    },
+    fr: {
+      inApp: { title: "Apportez votre transfert", body: "Vous avez réservé avec la mutuelle de santé pour le {date}, {time}. Demandez un transfert à votre centre de santé avant votre visite et apportez-le. Un transfert manquant n'annule pas votre réservation." },
+      push: { title: "IsanoMed", body: "Vous avez réservé avec la mutuelle pour le {date}, {time}. Pensez à demander votre transfert." },
+      sms: "IsanoMed : vous avez réservé avec la mutuelle de santé pour le {date}, {time}. Demandez un transfert à votre centre de santé avant la visite et apportez-le.",
+    },
+  },
+  "payment-received": {
+    rw: {
+      inApp: { title: "Ubwishyu bwakiriwe", body: "Twakiriye {amount} RWF ya fagitire {invoiceNumber}. Murakoze. Inyemezabwishyu iri muri porogaramu." },
+      push: { title: "IsanoMed", body: "Ubwishyu bwawe bwakiriwe. Murakoze." },
+      sms: "IsanoMed: twakiriye {amount} RWF ya fagitire {invoiceNumber}. Murakoze. Bika ubu butumwa nk'inyemezabwishyu.",
+    },
+    fr: {
+      inApp: { title: "Paiement reçu", body: "Nous avons reçu {amount} RWF pour la facture {invoiceNumber}. Merci. Votre reçu est dans l’application." },
+      push: { title: "IsanoMed", body: "Votre paiement a été reçu. Merci." },
+      sms: "IsanoMed : nous avons reçu {amount} RWF pour la facture {invoiceNumber}. Merci. Gardez ce message comme reçu.",
+    },
+  },
   'appointment-confirmed': {
     rw: {
       inApp: { title: 'Gahunda yemejwe', body: 'Gahunda yawe na {doctorName} ni {date}, saa {time}.' },

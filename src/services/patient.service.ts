@@ -119,6 +119,12 @@ export class PatientService {
   async createOrUpdatePatientProfile(userId: string, data: z.infer<typeof createPatientProfileSchema>) {
     await this.validatePatientUser(userId);
 
+    // ACC-6: blood type, height and weight belong to the clinical file (the doctor records them as vital
+    // signs or history). The patient's own profile keeps contact, insurance and pharmacy details only.
+    const clinicalKeys = ['bloodType', 'height', 'weight'].filter((k) => data && (data as Record<string, unknown>)[k] !== undefined);
+    if (clinicalKeys.length) {
+      throw new AuthorizationError(`These are recorded by your doctor and cannot be changed here: ${clinicalKeys.join(', ')}`);
+    }
     const validatedData = createPatientProfileSchema.parse(data);
     const normalizedData: any = {
       ...validatedData,

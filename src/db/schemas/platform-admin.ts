@@ -19,6 +19,15 @@ export const featureFlags = pgTable('feature_flags', {
   version: integer('version').notNull().default(1),
   updatedBy: uuid('updated_by'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  // 0036: the feature catalogue (owner decision 4). Prices are in feature_prices.
+  name: varchar('name', { length: 120 }),
+  category: varchar('category', { length: 30 }),
+  patientFacing: boolean('patient_facing').notNull().default(false),
+  locked: boolean('locked').notNull().default(false),
+  lockedReason: varchar('locked_reason', { length: 300 }),
+  chargePoint: varchar('charge_point', { length: 20 }).$type<'on_use' | 'after_confirmation'>().notNull().default('on_use'),
+  availableFrom: timestamp('available_from', { withTimezone: true }),
+  availableUntil: timestamp('available_until', { withTimezone: true }),
 });
 export type FeatureFlag = typeof featureFlags.$inferSelect;
 
@@ -34,6 +43,9 @@ export const featureFlagChanges = pgTable('feature_flag_changes', {
   revertsChangeId: uuid('reverts_change_id'),
   changedBy: uuid('changed_by'),
   changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
+  // 0036: 'switch' (on/off, audience, dates) or 'price'; details holds the before and after.
+  kind: varchar('kind', { length: 10 }).$type<'switch' | 'price'>().notNull().default('switch'),
+  details: jsonb('details').$type<Record<string, unknown>>(),
 });
 
 export const TICKET_CATEGORIES = ['account', 'appointment', 'payment', 'pharmacy', 'laboratory', 'technical', 'facility', 'other'] as const;

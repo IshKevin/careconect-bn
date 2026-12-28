@@ -207,9 +207,9 @@ describe('using a code', () => {
 });
 
 describe('who may sign in with a code', () => {
-  it('patients and sponsors with a confirmed number', () => {
+  it('patients with a confirmed number; closed sponsor accounts never (physician demo changes)', () => {
     expect(() => assertCodeSignInAllowed(PATIENT)).not.toThrow();
-    expect(() => assertCodeSignInAllowed({ ...PATIENT, userType: 'sponsor' })).not.toThrow();
+    expect(() => assertCodeSignInAllowed({ ...PATIENT, userType: 'sponsor' })).toThrow();
   });
   it('never staff: they keep email and password', () => {
     for (const userType of ['doctor', 'nurse', 'staff', 'admin', 'super_admin']) {

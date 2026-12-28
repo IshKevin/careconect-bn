@@ -193,6 +193,17 @@ describe('backend check of a companion reply', () => {
     expect(out.result.sources).toEqual([{ id: 'message:1' }]);
     expect(out.removed).toBe(2);
   });
+  it('keeps https reference passages once each and drops the rest', () => {
+    const ref = (id: string, url: string) => ({
+      id, sourceId: id.split('#')[0], title: 'Malaria', publisher: 'World Health Organization', url, heading: 'Prevention',
+      quote: 'Malaria can be prevented by avoiding mosquito bites.', publishedOn: '2026-12-09', fetchedAt: '2026-12-28T11:34:48Z',
+      licence: 'CC BY-NC-SA 3.0 IGO', attribution: 'Source: World Health Organization (WHO).', permission: 'pending' as const,
+    });
+    const references = [ref('who-malaria#9', 'https://www.who.int/x'), ref('who-malaria#9', 'https://www.who.int/x'), ref('who-malaria#2', 'http://plain.example')];
+    const out = checkCompanionResult(aiReply('Malaria can be prevented by avoiding mosquito bites.', { references }) as never, opts)!;
+    expect(out.result.references?.map((r) => r.id)).toEqual(['who-malaria#9']);
+    expect(out.removed).toBe(2);
+  });
 });
 
 describe('sessions: red flag first, AI second, approved questions without consent or AI', () => {

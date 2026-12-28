@@ -1,5 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, lte, like, or, sql } from 'drizzle-orm';
-import { getActiveSponsoredPatientIds } from './access.service';
+import { guardedPatientIds } from './patient-identity.service';
+import { licensedDoctorSql } from './professional.service';
+import { isPlatformAdminType } from './permission.service';
 import { db } from '../config/database';
 import {
     users,
@@ -13,7 +15,7 @@ type Pagination = { page?: number; limit?: number };
 
 // Search doctors by specialty, name, license, active status
 export const searchDoctors = async (
-    _user: any,
+    user: any,
     query: {
         specialty?: string;
         search?: string; // name or license or email
@@ -29,6 +31,10 @@ export const searchDoctors = async (
     const offset = (page - 1) * limit;
 
     const conditions: any[] = [];
+    // DOC-1/DOC-3/DOC-4: only platform admins see doctors who are unapproved or whose licence expired.
+    if (!isPlatformAdminType(String(user?.userType ?? ''))) {
+        conditions.push(eq(doctors.isActive, true), licensedDoctorSql(doctors.userId));
+    }
 
     if (query.specialty) {
         conditions.push(eq(doctors.specialty, query.specialty));
@@ -154,12 +160,13 @@ export const searchAppointments = async (
         doctorIdForUser = mapping[0]?.doctorId ?? null;
     }
 
-    const sponsoredIds = new Set(user.userType === 'sponsor' ? await getActiveSponsoredPatientIds(user.userId) : []);
+    // Patients see their own and those they are guardian or caregiver for (PD10); doctors their own;
+    // platform admins all; anyone else nothing here (facility staff use their facility's lists, PF13).
+    const guardedIds = new Set(user.userType === 'patient' ? await guardedPatientIds(user.userId) : []);
     const filtered = rows.filter((row) => {
-        if (user.userType === 'patient') return row.patientId === user.userId;
+        if (user.userType === 'patient') return row.patientId === user.userId || guardedIds.has(row.patientId);
         if (user.userType === 'doctor') return !!doctorIdForUser && row.doctorId === doctorIdForUser;
-        if (user.userType === 'sponsor') return sponsoredIds.has(row.patientId);
-        return true;
+        return isPlatformAdminType(user.userType);
     });
 
     return {
@@ -226,12 +233,13 @@ export const searchInvoices = async (
         doctorIdForUser = mapping[0]?.doctorId ?? null;
     }
 
-    const sponsoredIds = new Set(user.userType === 'sponsor' ? await getActiveSponsoredPatientIds(user.userId) : []);
+    // Patients see their own and those they are guardian or caregiver for (PD10); doctors their own;
+    // platform admins all; anyone else nothing here (facility staff use their facility's lists, PF13).
+    const guardedIds = new Set(user.userType === 'patient' ? await guardedPatientIds(user.userId) : []);
     const filtered = rows.filter((row) => {
-        if (user.userType === 'patient') return row.patientId === user.userId;
+        if (user.userType === 'patient') return row.patientId === user.userId || guardedIds.has(row.patientId);
         if (user.userType === 'doctor') return !!doctorIdForUser && row.doctorId === doctorIdForUser;
-        if (user.userType === 'sponsor') return sponsoredIds.has(row.patientId);
-        return true;
+        return isPlatformAdminType(user.userType);
     });
 
     return {
@@ -252,11 +260,7 @@ const pattern = (term: string) => `%${term.replace(/[%_]/g, (c) => `\\${c}`)}%`;
 // Invoices a requester may see in global search. Null means none.
 const invoiceSearchFilter = async (requester: SearchRequester, like_: string) => {
     if (requester.userType === 'patient') {
-        return and(like(invoices.invoiceNumber, like_), eq(invoices.patientId, requester.userId));
-    }
-    if (requester.userType === 'sponsor') {
-        const ids = await getActiveSponsoredPatientIds(requester.userId);
-        if (ids.length === 0) return null;
+        const ids = [requester.userId, ...(await guardedPatientIds(requester.userId))];
         return and(like(invoices.invoiceNumber, like_), inArray(invoices.patientId, ids));
     }
     if (requester.userType === 'doctor') {
@@ -264,6 +268,7 @@ const invoiceSearchFilter = async (requester: SearchRequester, like_: string) =>
         if (!mapping) return null;
         return and(like(invoices.invoiceNumber, like_), eq(invoices.doctorId, mapping.doctorId));
     }
+    if (!isPlatformAdminType(requester.userType)) return null;
     return like(invoices.invoiceNumber, like_);
 };
 
@@ -284,6 +289,7 @@ export const globalSearch = async (term: string, requester: SearchRequester) => 
         .where(
             and(
                 eq(doctors.isActive, true),
+                licensedDoctorSql(doctors.userId),
                 or(
                     like(doctors.specialty, like_),
                     like(userProfiles.firstName, like_),
@@ -319,7 +325,7 @@ export const getSearchSuggestions = async (term: string) => {
     const specialties = await db
         .selectDistinct({ specialty: doctors.specialty })
         .from(doctors)
-        .where(and(eq(doctors.isActive, true), like(doctors.specialty, like_)))
+        .where(and(eq(doctors.isActive, true), licensedDoctorSql(doctors.userId), like(doctors.specialty, like_)))
         .limit(5);
 
     const names = await db
@@ -327,7 +333,7 @@ export const getSearchSuggestions = async (term: string) => {
         .from(doctors)
         .innerJoin(users, eq(users.userId, doctors.userId))
         .innerJoin(userProfiles, eq(userProfiles.userId, users.userId))
-        .where(and(eq(doctors.isActive, true), or(like(userProfiles.firstName, like_), like(userProfiles.lastName, like_))))
+        .where(and(eq(doctors.isActive, true), licensedDoctorSql(doctors.userId), or(like(userProfiles.firstName, like_), like(userProfiles.lastName, like_))))
         .limit(5);
 
     return {

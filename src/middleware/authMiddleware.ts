@@ -108,7 +108,7 @@ export const requireSelfParam = (param: string = 'userId') => {
   };
 };
 
-// Medical records are readable only with a care relationship, staff role, patient self, or sponsor medical consent.
+// Medical records are readable by the patient, their guardian, and licensed clinicians with a care relationship (permission engine).
 export const requireMedicalAccess = (param: string = 'userId') => {
   return async (req: Request, _res: Response, next: NextFunction) => {
     try {

@@ -7,7 +7,7 @@ import { NotFoundError } from '../utils/errors';
 
 const router = Router();
 
-// Patients see their own invoices; sponsors see invoices for patients they have an active link to; staff see all.
+// Patients see their own invoices (and those of people they are guardian for); the issuing doctor and clinic billing theirs; platform admins all.
 const canActForPatientParam = async (req: Request, _res: Response, next: NextFunction) => {
   try {
     await assertCanActForPatient(req.user!, req.params.patientId);

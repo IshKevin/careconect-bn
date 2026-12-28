@@ -8,7 +8,6 @@ import {
   invoices,
   paymentTransactions,
   refunds,
-  sponsorLinks,
   userProfiles,
   users,
 } from '../db/schemas';
@@ -37,153 +36,6 @@ const namesFor = async (userIds: string[]): Promise<Map<string, string>> => {
     .from(userProfiles)
     .where(inArray(userProfiles.userId, userIds));
   return new Map(rows.map((r) => [r.userId, `${r.firstName} ${r.lastName}`.trim()]));
-};
-
-// ---------- Sponsor ----------
-export const sponsorDashboard = async (sponsorUserId: string) => {
-  const links = await db
-    .select({
-      linkId: sponsorLinks.linkId,
-      patientUserId: sponsorLinks.patientUserId,
-      relationship: sponsorLinks.relationship,
-      status: sponsorLinks.status,
-      medicalAccessGranted: sponsorLinks.medicalAccessGranted,
-      requestedAt: sponsorLinks.requestedAt,
-    })
-    .from(sponsorLinks)
-    .where(eq(sponsorLinks.sponsorUserId, sponsorUserId));
-
-  const activeLinks = links.filter((l) => l.status === 'active');
-  const activeIds = activeLinks.map((l) => l.patientUserId);
-  const names = await namesFor(links.map((l) => l.patientUserId));
-  const today = kigaliDate();
-
-  const invoiceRows = activeIds.length
-    ? await db
-        .select({
-          invoiceId: invoices.invoiceId,
-          invoiceNumber: invoices.invoiceNumber,
-          patientId: invoices.patientId,
-          totalAmount: invoices.totalAmount,
-          invoiceStatus: invoices.invoiceStatus,
-          invoiceDate: invoices.invoiceDate,
-          paidAt: invoices.paidAt,
-        })
-        .from(invoices)
-        .where(inArray(invoices.patientId, activeIds))
-        .orderBy(sql`${invoices.invoiceDate} desc`)
-        .limit(50)
-    : [];
-
-  const upcoming = activeIds.length
-    ? await db
-        .select({
-          appointmentId: appointments.appointmentId,
-          patientId: appointments.patientId,
-          doctorId: appointments.doctorId,
-          scheduledDate: appointments.scheduledDate,
-          scheduledTime: appointments.scheduledTime,
-          appointmentType: appointments.appointmentType,
-          appointmentStatus: appointments.appointmentStatus,
-          consultationFee: appointments.consultationFee,
-        })
-        .from(appointments)
-        .where(
-          and(
-            inArray(appointments.patientId, activeIds),
-            gte(appointments.scheduledDate, today),
-            inArray(appointments.appointmentStatus, ['scheduled', 'confirmed']),
-          ),
-        )
-        .orderBy(appointments.scheduledDate, appointments.scheduledTime)
-        .limit(10)
-    : [];
-
-  const doctorUserIds = await doctorUserIdsFor(upcoming.map((a) => a.doctorId));
-  const doctorNames = await namesFor(doctorUserIds.map((d) => d.userId));
-  const doctorNameById = new Map(doctorUserIds.map((d) => [d.doctorId, doctorNames.get(d.userId) ?? 'Doctor']));
-
-  const payments = activeIds.length
-    ? await db
-        .select({
-          txRef: paymentTransactions.txRef,
-          patientId: paymentTransactions.patientId,
-          invoiceId: paymentTransactions.invoiceId,
-          amount: paymentTransactions.amount,
-          currency: paymentTransactions.currency,
-          completedAt: paymentTransactions.completedAt,
-        })
-        .from(paymentTransactions)
-        .where(and(inArray(paymentTransactions.patientId, activeIds), eq(paymentTransactions.status, 'completed')))
-        .orderBy(sql`${paymentTransactions.completedAt} desc nulls last`)
-        .limit(10)
-    : [];
-
-  let pendingCents = 0;
-  let paidCents = 0;
-  let pendingCount = 0;
-  let paidCount = 0;
-  for (const inv of invoiceRows) {
-    if (inv.invoiceStatus === 'pending') {
-      pendingCents += toCents(inv.totalAmount);
-      pendingCount += 1;
-    } else if (inv.invoiceStatus === 'paid' || inv.invoiceStatus === 'refunded') {
-      paidCents += toCents(inv.totalAmount);
-      paidCount += 1;
-    }
-  }
-
-  return {
-    linkedPatients: links
-      .filter((l) => l.status === 'active')
-      .map((l) => ({
-        linkId: l.linkId,
-        patientUserId: l.patientUserId,
-        name: names.get(l.patientUserId) ?? 'Patient',
-        relationship: l.relationship,
-        medicalAccessGranted: l.medicalAccessGranted,
-      })),
-    pendingRequests: links
-      .filter((l) => l.status === 'pending')
-      .map((l) => ({ linkId: l.linkId, patientName: names.get(l.patientUserId) ?? 'Patient', requestedAt: l.requestedAt })),
-    invoices: {
-      summary: { pendingCount, pendingAmount: money(pendingCents), paidCount, paidAmount: money(paidCents) },
-      recent: invoiceRows.slice(0, 10).map((inv) => ({
-        invoiceId: inv.invoiceId,
-        invoiceNumber: inv.invoiceNumber,
-        patientName: names.get(inv.patientId) ?? 'Patient',
-        totalAmount: inv.totalAmount,
-        invoiceStatus: inv.invoiceStatus,
-        invoiceDate: inv.invoiceDate,
-      })),
-    },
-    upcomingAppointments: upcoming.map((a) => ({
-      appointmentId: a.appointmentId,
-      patientName: names.get(a.patientId) ?? 'Patient',
-      doctorName: doctorNameById.get(a.doctorId) ?? 'Doctor',
-      scheduledDate: a.scheduledDate,
-      scheduledTime: a.scheduledTime,
-      appointmentType: a.appointmentType,
-      appointmentStatus: a.appointmentStatus,
-      consultationFee: a.consultationFee,
-    })),
-    recentPayments: payments.map((p) => ({
-      txRef: p.txRef,
-      patientName: names.get(p.patientId) ?? 'Patient',
-      invoiceId: p.invoiceId,
-      amount: p.amount,
-      currency: p.currency,
-      completedAt: p.completedAt,
-    })),
-  };
-};
-
-const doctorUserIdsFor = async (doctorIds: string[]) => {
-  if (doctorIds.length === 0) return [] as { doctorId: string; userId: string }[];
-  return db
-    .select({ doctorId: doctors.doctorId, userId: doctors.userId })
-    .from(doctors)
-    .where(inArray(doctors.doctorId, doctorIds));
 };
 
 // ---------- Provider (doctor, and the facility they belong to) ----------
@@ -369,11 +221,6 @@ export const adminDashboard = async () => {
   const refundRows = await getRefundTotals();
   const pendingRefunds = await listRefunds('pending');
 
-  const linkRows = await db.select({ status: sponsorLinks.status, n: count() }).from(sponsorLinks).groupBy(sponsorLinks.status);
-  const sponsorsWithMedical = await db
-    .select({ n: count() })
-    .from(sponsorLinks)
-    .where(and(eq(sponsorLinks.status, 'active'), eq(sponsorLinks.medicalAccessGranted, true)));
 
   const facilityRows = await db.select({ status: facilities.verificationStatus, n: count() }).from(facilities).groupBy(facilities.verificationStatus);
   const facilitiesToReview = await db
@@ -400,10 +247,9 @@ export const adminDashboard = async () => {
   ]);
   // Section 13 queues.
   const [coordination] = (await db.execute(sql`SELECT
-      (SELECT count(*)::int FROM sponsor_profiles WHERE status = 'pending') AS sponsors,
       (SELECT count(*)::int FROM insurance_coverages WHERE status = 'unverified') AS coverages,
       (SELECT count(*)::int FROM insurance_claims WHERE status IN ('submitted', 'acknowledged')) AS claims,
-      (SELECT count(*)::int FROM notification_deliveries WHERE status = 'failed' AND resolved_at IS NULL) AS failed_messages`)) as unknown as { sponsors: number; coverages: number; claims: number; failed_messages: number }[];
+      (SELECT count(*)::int FROM notification_deliveries WHERE status = 'failed' AND resolved_at IS NULL) AS failed_messages`)) as unknown as { coverages: number; claims: number; failed_messages: number }[];
   const registrationsPending = facilityRows.find((r) => r.status === 'pending')?.n ?? 0;
 
   const toMap = <T extends { n: number }>(rows: (T & { status?: string | null; userType?: string })[], key: 'status' | 'userType') =>
@@ -430,10 +276,6 @@ export const adminDashboard = async () => {
       byStatus: Object.fromEntries(refundRows.map((r) => [r.status, { count: r.count, amount: money(toCents(r.total)) }])),
       pendingApprovals: pendingRefunds.length,
     },
-    sponsorship: {
-      byStatus: toMap(linkRows, 'status'),
-      activeWithMedicalAccess: sponsorsWithMedical[0]?.n ?? 0,
-    },
     facilities: {
       byStatus: toMap(facilityRows, 'status'),
       toReview: facilitiesToReview,
@@ -446,7 +288,6 @@ export const adminDashboard = async () => {
       refunds: pendingRefunds.length,
       supportTickets: tickets,
       incidents,
-      sponsorVerifications: coordination.sponsors,
       insuranceVerifications: coordination.coverages,
       openClaims: coordination.claims,
       failedMessages: coordination.failed_messages,

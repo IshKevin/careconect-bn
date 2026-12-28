@@ -37,8 +37,7 @@ import { buildBundle, type AssessmentInput, type Bundle, type LabResultInput, ty
  *  - A patient: their own record only.
  *  - A doctor or nurse: only where assertCanReadMedicalRecord allows it (treated the patient or on the care team).
  *  - Admins and super admins are refused: this is a clinical export, not admin tooling.
- *  - Sponsors are refused even with medical access granted by the patient. DRAFT CHOICE, pending a
- *    product/legal decision: a sponsor can view the record in the app but may not take a full copy.
+ *  - Guardians and caregivers are refused: they view the record in the app but take no full copy (DRAFT choice).
  *  - Anyone else (facility staff, etc.) is refused.
  * The routes also restrict roles; this check is repeated here so the service is safe on its own.
  */
@@ -48,7 +47,7 @@ export const assertCanExportRecord = async (
   canRead: (actor: AccessRequester, patientUserId: string) => Promise<void> = assertCanReadMedicalRecord,
 ): Promise<void> => {
   if (actor.userType === 'patient') {
-    // A patient-type account may also be someone's sponsor; that does not let them export another record.
+    // A patient-type account may also be someone's guardian; that does not let them export another record.
     if (actor.userId !== patientUserId) throw new AuthorizationError('You can only export your own record');
     return;
   }

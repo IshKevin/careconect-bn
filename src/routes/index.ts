@@ -16,7 +16,6 @@ import searchRouter from './search.router';
 import miscRouter from './misc.router';
 import paymentRouter from './payment.router';
 import webhooksRouter from './webhooks.router';
-import sponsorRouter from './sponsor.router';
 import providerRouter from './provider.router';
 import refundRouter from './refund.router';
 import facilityRouter from './facility.router';
@@ -32,6 +31,7 @@ import eventsRouter from './events.router';
 import { careCoordinationRouter } from './care-coordination.router';
 import { fhirRouter } from './fhir.router';
 import { notificationsRouter } from './notifications.router';
+import { accessRouter, patientAccessRouter } from './access.router';
 import { authRateLimit } from '../middleware/rateLimit';
 import { filesRouter } from './files.router';
 import { createUssdRouter } from './ussd.router';
@@ -41,10 +41,20 @@ import { clinicalSignalsRouter, documentSignalsRouter, patientSignalsRouter } fr
 import { dataCollectionAdminRouter, myDataRouter } from './data-insights.router';
 import { clinicalIsanoRouter, patientIsanoRouter } from './isano.router';
 import { clinicalScreeningRouter, patientScreeningRouter, screeningLinkRouter } from './screening.router';
+import { emrRouter } from './emr.router';
+import { billingAdminRouter, billingRouter, featuresRouter, payLinkRouter } from './billing.router';
+import { featureGate } from '../services/feature-catalogue.service';
 
 const router = Router();
 
+// Owner decision 4: features switched off in the catalogue are refused to patients; paid ones are charged where a use starts.
+router.use(featureGate);
 router.use(`/api/${config.apiVersion}/auth`, authRouter);
+// BOOK-1..5, PAY-1..21, feature catalogue (fixed prefixes, no catch-all parameters).
+router.use(`/api/${config.apiVersion}/features`, featuresRouter);
+router.use(`/api/${config.apiVersion}/billing`, billingRouter);
+router.use(`/api/${config.apiVersion}/pay`, payLinkRouter);
+router.use(`/api/${config.apiVersion}/admin`, billingAdminRouter);
 router.use(`/api/${config.apiVersion}/users`, userRouter);
 // PA10, PB06, PD08, AI08, PD09, EM04, EM11 (mounted first: fixed paths, no catch-all parameters).
 router.use(`/api/${config.apiVersion}/patient`, patientSupportRouter);
@@ -60,6 +70,8 @@ router.use(`/api/${config.apiVersion}/clinical`, clinicalIsanoRouter);
 router.use(`/api/${config.apiVersion}/patient`, patientScreeningRouter);
 router.use(`/api/${config.apiVersion}/clinical`, clinicalScreeningRouter);
 router.use(`/api/${config.apiVersion}/screening-link`, authRateLimit, screeningLinkRouter);
+// EMR-1..7: patient file and consultation form (fixed prefix, no catch-all parameters).
+router.use(`/api/${config.apiVersion}/emr`, emrRouter);
 router.use(`/api/${config.apiVersion}/patient`, myDataRouter);
 router.use(`/api/${config.apiVersion}/admin`, dataCollectionAdminRouter);
 router.use(`/api/${config.apiVersion}/patient`, patientRouter);
@@ -83,6 +95,9 @@ router.use(`/api/${config.apiVersion}/events`, eventsRouter);
 router.use(`/api/${config.apiVersion}/incidents`, incidentRouter);
 router.use(`/api/${config.apiVersion}`, careCoordinationRouter);
 router.use(`/api/${config.apiVersion}/fhir`, fhirRouter);
+// Physician demo (agent access): permission engine, identification, guardians and caregivers.
+router.use(`/api/${config.apiVersion}/access`, accessRouter);
+router.use(`/api/${config.apiVersion}/patient`, patientAccessRouter);
 router.use(`/api/${config.apiVersion}`, notificationsRouter);
 router.use(`/api/${config.apiVersion}`, filesRouter);
 // Rwanda access: USSD for basic phones (provider callback and the patient's PIN).
@@ -100,7 +115,6 @@ router.use(`/api/${config.apiVersion}/search`, searchRouter);
 router.use(`/api/${config.apiVersion}/misc`, miscRouter);
 router.use(`/api/${config.apiVersion}/payments`, paymentRouter);
 router.use(`/api/${config.apiVersion}/webhooks`, webhooksRouter);
-router.use(`/api/${config.apiVersion}/sponsor`, sponsorRouter);
 router.use(`/api/${config.apiVersion}/provider`, providerRouter);
 router.use(`/api/${config.apiVersion}/refunds`, refundRouter);
 router.use(`/api/${config.apiVersion}/facilities`, facilityRouter);

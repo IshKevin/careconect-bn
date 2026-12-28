@@ -6,6 +6,8 @@ import { users } from './users';
 export const RECORD_SOURCES = ['patient', 'clinician', 'import', 'document'] as const;
 export type RecordSource = (typeof RECORD_SOURCES)[number];
 export type VerificationStatus = 'unverified' | 'verified';
+export const ID_TYPES = ['national_id', 'passport', 'refugee_id', 'birth_certificate'] as const;
+export type IdType = (typeof ID_TYPES)[number];
 
 // Enums
 export const bloodTypeEnum = pgEnum('blood_type', ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']);
@@ -33,6 +35,11 @@ export const patients = pgTable('patients', {
   insuranceGroupNumber: varchar('insurance_group_number', { length: 100 }),
   primaryPhysicianId: uuid('primary_physician_id'), // Will reference doctors table
   preferredPharmacy: varchar('preferred_pharmacy', { length: 255 }),
+  // REG-1 (migration 0034): identity document, unique per patient. A passport is accepted for foreigners.
+  // ACC-4: the number is kept only as a keyed digest (uniqueness) and its last four characters.
+  idType: varchar('id_type', { length: 20 }).$type<IdType>(),
+  idNumberDigest: varchar('id_number_digest', { length: 64 }),
+  idNumberLast4: varchar('id_number_last4', { length: 4 }),
   createdAt: timestamp('created_at').notNull().defaultNow(),
   updatedAt: timestamp('updated_at').notNull().defaultNow(),
 });

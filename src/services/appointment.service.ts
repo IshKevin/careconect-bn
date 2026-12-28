@@ -1,4 +1,5 @@
 import { appointmentBooked, appointmentCompleted } from './appointment-events';
+import { assertBookableDoctor } from './professional.service';
 import { eq, and, like, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../config/database';
@@ -22,6 +23,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { AccessRequester, canActForPatient, hasCareRelationship } from './access.service';
 import { facilityBookingContext, facilitySlots } from './facility-catalogue.service';
 import { notifyFacilityOfPatientCancellation, syncQueueWithAppointment } from './facility-operations.service';
+import { afterBooking, billingStatusFor, onAppointmentCancelled, onAppointmentConfirmed, onAppointmentMovedByPatient, resolvePayer } from './booking-billing.service';
 
 // A clash on the active-slot unique index (two bookings at the same moment) becomes a 409.
 const insertOrConflict = async <T>(query: PromiseLike<T>, message = 'Time slot is not available'): Promise<T> => {
@@ -62,12 +64,22 @@ export class AppointmentService {
       appointmentType: data.appointmentType,
       scheduledDate: data.scheduledDate,
       scheduledTime: data.scheduledTime,
-    });
+      payerType: data.payerType,
+      insurerId: data.insurerId,
+      memberNumber: data.memberNumber,
+    }, { bookedBy: 'doctor' });
   }
 
   // Book appointment (patient)
-  async bookAppointment(patientId: string, data: BookAppointmentRequest): Promise<AppointmentWithDetails> {
+  async bookAppointment(patientId: string, data: BookAppointmentRequest, opts: { bookedBy?: 'patient' | 'doctor' } = {}): Promise<AppointmentWithDetails> {
     const { doctorId, appointmentType, scheduledDate, scheduledTime } = data;
+    const bookedBy = opts.bookedBy ?? 'patient';
+    // BOOK-1: the patient chooses private, insured (insurer and member number) or mutuelle. A doctor
+    // booking a follow-up may leave it empty.
+    if (bookedBy === 'patient' && !data.payerType) {
+      throw new ValidationError('Choose who pays: private, insured or mutuelle', [{ field: 'payerType', message: 'Choose who pays' }]);
+    }
+    const payer = data.payerType ? await resolvePayer({ payerType: data.payerType, insurerId: data.insurerId, memberNumber: data.memberNumber }) : null;
 
     // Verify patient exists
     const patient = await db
@@ -91,6 +103,8 @@ export class AppointmentService {
     if (!doctor[0] || !doctor[0].doctors.isActive) {
       throw new NotFoundError('Active doctor');
     }
+    // DOC-3/DOC-4: an unapproved doctor, or one whose licence expired, cannot be booked.
+    await assertBookableDoctor(doctor[0].doctors.userId);
 
     // FA06/FA07: a facility booking is for an approved service, with a doctor who works there, inside
     // their approved hours. Otherwise (PC02) the time must be one of the doctor's own open slots.
@@ -120,6 +134,7 @@ export class AppointmentService {
     }));
 
     await appointmentBooked(appointmentId);
+    await afterBooking(appointmentId, payer, { bookedBy, serviceId: data.serviceId ?? null });
     void notifyAppointmentChange(appointmentId, 'appointment-confirmed');
     return this.getAppointment(appointmentId);
   }
@@ -288,9 +303,12 @@ export class AppointmentService {
       ? await countQueryBase.where(and(...conditions))
       : await countQueryBase;
     const total = totalResult[0].count;
+    // BOOK-5: payer, transfer and booking fee status, shown on the doctor's schedule and the patient's list.
+    const billing = await billingStatusFor(results.map((r) => r.appointmentId));
 
     return {
       appointments: results.map((appointment) => ({
+        billing: billing.get(appointment.appointmentId) ?? null,
         appointmentId: appointment.appointmentId,
         patientId: appointment.patientId,
         doctorId: appointment.doctorId,
@@ -391,8 +409,10 @@ export class AppointmentService {
       service: appointment.serviceId ? { serviceId: appointment.serviceId, name: appointment.serviceName } : null,
       cancellationReason: appointment.cancellationReason,
     };
+    const billing = (await billingStatusFor([appointment.appointmentId])).get(appointment.appointmentId) ?? null;
     return {
       ...facilityDetails,
+      ...{ billing },
       appointmentId: appointment.appointmentId,
       patientId: appointment.patientId,
       doctorId: appointment.doctorId,
@@ -504,6 +524,9 @@ export class AppointmentService {
     await syncQueueWithAppointment(appointmentId, data.appointmentStatus);
     if (data.appointmentStatus === 'completed') await appointmentCompleted(appointmentId);
     if (data.appointmentStatus === 'cancelled') void notifyAppointmentChange(appointmentId, 'appointment-cancelled');
+    // PAY-14: confirming asks the patient for the booking service fee; PAY-18: cancelling offers a refund or new date.
+    if (['confirmed', 'in_progress', 'completed'].includes(data.appointmentStatus)) await onAppointmentConfirmed(appointmentId);
+    if (data.appointmentStatus === 'cancelled' || data.appointmentStatus === 'no_show') await onAppointmentCancelled(appointmentId);
     return this.getAppointment(appointmentId);
   }
 
@@ -573,7 +596,7 @@ export class AppointmentService {
     return appointment;
   }
 
-  // PC03: a patient (or a sponsor acting for them) changes their own appointment, within the
+  // PC03: a patient (or their guardian or caregiver) changes their own appointment, within the
   // facility policy: only active appointments, and not within patientChangeCutoffHours of the start.
   private async getChangeableAppointment(actor: AccessRequester, appointmentId: string) {
     const [appointment] = await db.select().from(appointments).where(eq(appointments.appointmentId, appointmentId)).limit(1);
@@ -608,6 +631,8 @@ export class AppointmentService {
     }
 
     await this.moveAppointment(appointmentId, data, true);
+    // PAY-18: one change of date is free; after that a new booking fee is asked when the doctor confirms.
+    await onAppointmentMovedByPatient(appointmentId);
     return this.getAppointment(appointmentId);
   }
 
@@ -623,6 +648,8 @@ export class AppointmentService {
     await syncQueueWithAppointment(appointmentId, 'cancelled');
     void notifyAppointmentChange(appointmentId, 'appointment-cancelled');
     void notifyFacilityOfPatientCancellation(appointmentId);
+    // PAY-17/18: an unpaid fee is cancelled; a paid one becomes a credit if cancelled 24 hours or more before.
+    await onAppointmentCancelled(appointmentId);
     return this.getAppointment(appointmentId);
   }
 

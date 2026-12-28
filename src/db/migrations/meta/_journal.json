@@ -239,6 +239,34 @@
       "when": 1799800000000,
       "tag": "0033_engine_screening",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1799900000000,
+      "tag": "0034_access_licences_registration",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1800000000000,
+      "tag": "0035_emr_consultation_record",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1800100000000,
+      "tag": "0036_booking_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1800200000000,
+      "tag": "0037_isano_references",
+      "breakpoints": true
     }
   ]
 }

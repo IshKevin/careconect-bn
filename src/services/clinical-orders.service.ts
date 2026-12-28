@@ -333,7 +333,7 @@ export const signPrescription = async (actor: Actor, prescriptionId: string, inp
 export const cancelPrescription = async (actor: Actor, prescriptionId: string, input: { reason: string }) => {
   const [p] = await db.select().from(prescriptions).where(eq(prescriptions.prescriptionId, prescriptionId)).limit(1);
   if (!p) throw new NotFoundError('Prescription');
-  if (p.prescriberUserId !== actor.userId && !isAdmin(actor)) throw new AuthorizationError('Only the prescriber or an admin can cancel a prescription');
+  if (p.prescriberUserId !== actor.userId) throw new AuthorizationError('Only the prescriber can cancel a prescription');
   if (p.dispensedOrderId) throw new ConflictError('This prescription has already been dispensed and can no longer be cancelled');
   const [row] = await db
     .update(prescriptions)
@@ -571,7 +571,7 @@ export const respondToReferral = async (actor: Actor, referralId: string, input:
 export const finishReferral = async (actor: Actor, referralId: string, input: { outcome: 'completed' | 'cancelled'; note?: string }) => {
   const r = await referralOr404(referralId);
   if (input.outcome === 'completed' && r.respondedBy !== actor.userId) throw new AuthorizationError('Only the doctor who accepted the referral completes it');
-  if (input.outcome === 'cancelled' && r.fromUserId !== actor.userId && !isAdmin(actor)) throw new AuthorizationError('Only the referring doctor cancels a referral');
+  if (input.outcome === 'cancelled' && r.fromUserId !== actor.userId) throw new AuthorizationError('Only the referring doctor cancels a referral');
   const from = input.outcome === 'completed' ? ['accepted'] : ['sent', 'accepted'];
   const [row] = await db
     .update(referrals)

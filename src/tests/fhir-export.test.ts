@@ -468,7 +468,7 @@ describe('assertCanExportRecord', () => {
     expect(deny).not.toHaveBeenCalled();
   });
 
-  it("refuses a patient another patient's record (even as a sponsor)", async () => {
+  it("refuses a patient another patient's record (even as their guardian)", async () => {
     await expect(assertCanExportRecord({ userId: PATIENT, userType: 'patient' }, DOCTOR, allow)).rejects.toBeInstanceOf(AuthorizationError);
   });
 
@@ -481,7 +481,7 @@ describe('assertCanExportRecord', () => {
     await expect(assertCanExportRecord({ userId: DOCTOR, userType }, PATIENT, deny)).rejects.toBeInstanceOf(AuthorizationError);
   });
 
-  it.each(['admin', 'super_admin', 'sponsor', 'staff'])('refuses %s even when record access would allow it', async (userType) => {
+  it.each(['admin', 'super_admin', 'staff'])('refuses %s even when record access would allow it', async (userType) => {
     await expect(assertCanExportRecord({ userId: DOCTOR, userType }, PATIENT, allow)).rejects.toBeInstanceOf(AuthorizationError);
     expect(allow).not.toHaveBeenCalled();
   });

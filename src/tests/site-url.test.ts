@@ -20,7 +20,6 @@ describe('site addresses', () => {
     expect(webLink('/doctor/facilities')).toBe('https://clinical.isanomed.org/doctor/facilities');
     expect(webLink('/facility/abc')).toBe('https://facility.isanomed.org/facility/abc');
     expect(webLink('/patient/invoices')).toBe('https://app.isanomed.org/patient/invoices');
-    expect(webLink('/sponsor/invoices/return')).toBe('https://app.isanomed.org/sponsor/invoices/return');
   });
 
   it('keeps the public emergency-contact page apart from the responder console', () => {
@@ -33,7 +32,7 @@ describe('site addresses', () => {
     expect(webLink('/reset-password?token=t', 'nurse')).toBe('https://clinical.isanomed.org/reset-password?token=t');
     expect(webLink('/support/9', 'staff')).toBe('https://facility.isanomed.org/support/9');
     expect(webLink('/support/9', 'super_admin')).toBe('https://admin.isanomed.org/support/9');
-    expect(webLink('/verify-email?token=t', 'sponsor')).toBe('https://app.isanomed.org/verify-email?token=t');
+    expect(webLink('/verify-email?token=t', 'patient')).toBe('https://app.isanomed.org/verify-email?token=t');
     expect(webLink('/support/9')).toBe('https://app.isanomed.org/support/9');
     expect(siteOfUser(undefined)).toBe('app');
   });

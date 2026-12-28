@@ -19,13 +19,13 @@ import { getFileRow, presentFile, readFile, removeFile, storeFile, type Uploaded
 /**
  * Who may upload and open which files (PF18 "files cannot be retrieved without authorization").
  *
- * - Patient documents (PA08): the patient, and a sponsor the patient gave medical access. Clinicians
+ * - Patient documents (PA08): the patient, and their guardian (PD10). Clinicians
  *   who care for the patient see only the documents the patient shared with the care team.
  *   Platform admins do not see patient documents.
  * - Licence documents: the professional who holds the credential, and platform admins reviewing it.
  * - Facility licences: that facility's administrators, and platform admins.
  * - Lab result files: before release, that laboratory's staff; after release, whoever may read the
- *   result (the patient, their care team, a sponsor with medical access).
+ *   result (the patient, their guardian, their care team).
  */
 
 type Actor = FacilityActor;
@@ -33,10 +33,10 @@ const isClinician = (a: Actor) => a.userType === 'doctor' || a.userType === 'nur
 
 // ---------------------------------------------------------------------------------------- PA08
 
-/** The patient, or a sponsor with medical access, manage the patient's documents. */
+/** The patient, or their guardian with full delegation (PD10), manage the patient's documents. */
 const canManagePatientDocuments = async (actor: Actor, patientUserId: string) => {
   if (actor.userType === 'patient' && actor.userId === patientUserId) return true;
-  if (actor.userType === 'sponsor' || actor.userType === 'patient') return canReadMedicalRecord(actor, patientUserId);
+  if (actor.userType === 'patient') return canReadMedicalRecord(actor, patientUserId);
   return false;
 };
 
@@ -132,8 +132,8 @@ export const openPatientDocument = async (actor: Actor, documentId: string) => {
 };
 
 /**
- * AI11: a document with what the actor may do with it: 'all' (the patient, or a sponsor with
- * medical access) or 'shared' (a clinician, only when the patient shared it). Not found otherwise.
+ * AI11: a document with what the actor may do with it: 'all' (the patient, or their
+ * guardian) or 'shared' (a clinician, only when the patient shared it). Not found otherwise.
  */
 export const documentAccess = async (actor: Actor, documentId: string) => {
   const doc = await loadDocument(documentId);

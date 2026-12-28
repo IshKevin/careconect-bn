@@ -1,15 +1,19 @@
 import { grantAllForDemo } from '../services/consent.service';
 import { randomUUID } from 'crypto';
 import * as bcrypt from 'bcrypt';
-import { and, eq, inArray, ne } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { db } from '../config/database';
 import { config } from '../config/env';
-import { appointments, departments, labTests, pharmacyProducts, stockMovements, facilitySchedules, facilityServices, carePlans, carePlanVersions, emergencyResponders, patientEmergencyContacts, patientPreferences, consultations, doctorAvailability, doctors, facilities, facilityMemberships, invoices, organizations, patientMeasurements, patients, professionalCredentials, sponsorLinks, userProfiles, users } from '../db/schemas';
-import { DEMO_ACCOUNTS, DEMO_PASSWORD } from './demo-accounts';
+import { appointments, departments, labTests, pharmacyProducts, stockMovements, facilitySchedules, facilityServices, carePlans, carePlanVersions, emergencyResponders, patientConsents, patientEmergencyContacts, patientGuardians, patientPreferences, consultations, doctorAvailability, doctors, facilities, facilityMemberships, invoices, organizations, patientMeasurements, patients, professionalCredentials, userProfiles, users } from '../db/schemas';
+import { DEMO_ACCOUNTS, DEMO_DEPENDENT, DEMO_PASSWORD, DEMO_PATIENT_IDENTITY } from './demo-accounts';
+import { idDigest, GUARDIAN_CONSENT_VERSION } from '../services/patient-identity.service';
+import { CONSENT_PURPOSES } from '../services/consent.service';
+import { licenceYearEnd } from '../services/professional.service';
 
-// Demo accounts for showing the app: an admin, two doctors, a patient and a sponsor, with sample data
-// (a verified demo clinic, doctor availability, a past consultation with an unpaid invoice, an upcoming video appointment,
-// an active sponsor link). Safe to run more than once: existing accounts and data are kept.
+// Demo accounts for showing the app: an admin, doctors, a patient (with a child they are guardian for),
+// clinic staff, with sample data (a verified demo clinic, doctor availability, a past consultation with an
+// unpaid invoice, an upcoming video appointment). Sponsor accounts no longer exist (physician demo changes):
+// the old demo sponsor is closed by migration 0034. Safe to run more than once: existing data are kept.
 //
 //   node dist/db/seed-demo.js             create or re-activate the demo accounts
 //   node dist/db/seed-demo.js --disable   suspend them (they can no longer log in); run before real launch
@@ -17,7 +21,7 @@ import { DEMO_ACCOUNTS, DEMO_PASSWORD } from './demo-accounts';
 // On a production database, creating them is refused unless ALLOW_DEMO_SEED=true or SEED_DEMO_ACCOUNTS=true.
 // --disable always works. With SEED_DEMO_ACCOUNTS=true every deploy runs this script automatically.
 
-type Role = 'admin' | 'doctor' | 'nurse' | 'staff' | 'patient' | 'sponsor';
+type Role = 'admin' | 'doctor' | 'nurse' | 'staff' | 'patient';
 
 const ensureUser = async (
   account: { email: string; phone: string; firstName: string; lastName: string },
@@ -39,6 +43,8 @@ const ensureUser = async (
     userType,
     accountStatus: 'active',
     emailVerified: new Date().toISOString(),
+    // REG-1: the telephone is confirmed (by code in real use).
+    phoneVerified: new Date().toISOString(),
   });
   await db.insert(userProfiles).values({ profileId: randomUUID(), userId, firstName: account.firstName, lastName: account.lastName });
   return userId;
@@ -168,7 +174,9 @@ const ensureVerifiedLicence = async (userId: string, kind: 'medical_licence' | '
     kind,
     issuer: { medical_licence: 'Demo medical council', nursing_licence: 'Demo nursing council', pharmacy_licence: 'Demo pharmacy council', laboratory_licence: 'Demo laboratory council' }[kind],
     number,
-    expiresOn: new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10),
+    // DOC-4: a medical licence runs to 30 June at the latest (RMDC cut-off 1 July).
+    expiresOn: kind === 'medical_licence' ? licenceYearEnd(kigaliDate(0)) : new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10),
+    ...(kind === 'medical_licence' ? { rmdcCheckedAt: new Date(), rmdcReference: 'Demo: not checked with RMDC (made-up licence)' } : {}),
     details: 'Demo data, not a real licence',
     status: 'verified',
     reviewedAt: new Date(),
@@ -257,7 +265,6 @@ const create = async (): Promise<void> => {
   const doctorUserId = await ensureUser(DEMO_ACCOUNTS.doctor, 'doctor', passwordHash);
   const doctorTwoUserId = await ensureUser(DEMO_ACCOUNTS.doctorTwo, 'doctor', passwordHash);
   const patientUserId = await ensureUser(DEMO_ACCOUNTS.patient, 'patient', passwordHash);
-  const sponsorUserId = await ensureUser(DEMO_ACCOUNTS.sponsor, 'sponsor', passwordHash);
 
   // Emergency demo: the admin is the tier-1 responder and the patient has one confirmed contact,
   // so an SOS raised in a local run sends real alerts (to the demo mailbox, or the log).
@@ -318,13 +325,59 @@ const create = async (): Promise<void> => {
   const [demoPatient] = await db.select({ patientId: patients.patientId }).from(patients).where(eq(patients.userId, patientUserId)).limit(1);
   await db.insert(patientPreferences).values({ patientId: demoPatient.patientId, notifyContactsInEmergency: true }).onConflictDoNothing();
 
-  const [link] = await db
-    .select({ linkId: sponsorLinks.linkId })
-    .from(sponsorLinks)
-    .where(and(eq(sponsorLinks.sponsorUserId, sponsorUserId), eq(sponsorLinks.patientUserId, patientUserId)))
+  // REG-1: made-up identification for the demo patient (only a digest and the last four characters are kept).
+  await db
+    .update(patients)
+    .set({ idType: DEMO_PATIENT_IDENTITY.idType, idNumberDigest: idDigest(DEMO_PATIENT_IDENTITY.idType, DEMO_PATIENT_IDENTITY.idNumber), idNumberLast4: DEMO_PATIENT_IDENTITY.idNumber.slice(-4) })
+    .where(eq(patients.userId, patientUserId));
+  await db.update(userProfiles).set({ dateOfBirth: DEMO_PATIENT_IDENTITY.dateOfBirth, gender: DEMO_PATIENT_IDENTITY.sex }).where(eq(userProfiles.userId, patientUserId));
+  await db.update(users).set({ phoneVerified: new Date().toISOString() }).where(and(eq(users.userId, patientUserId), isNull(users.phoneVerified)));
+
+  // PD10: the demo patient is guardian of a child under 16, registered from their account.
+  const [guarded] = await db
+    .select({ id: patientGuardians.patientUserId })
+    .from(patientGuardians)
+    .where(and(eq(patientGuardians.guardianUserId, patientUserId), eq(patientGuardians.kind, 'guardian'), eq(patientGuardians.status, 'active')))
     .limit(1);
-  if (!link) {
-    await db.insert(sponsorLinks).values({ sponsorUserId, patientUserId, relationship: 'sibling', status: 'active', approvedAt: new Date() });
+  if (!guarded) {
+    const childUserId = randomUUID();
+    await db.insert(users).values({ userId: childUserId, email: null, phoneNumber: null, passwordHash: await bcrypt.hash(randomUUID(), config.encryption.saltRounds), userType: 'patient', accountStatus: 'active' });
+    await db.insert(userProfiles).values({ userId: childUserId, firstName: DEMO_DEPENDENT.firstName, lastName: DEMO_DEPENDENT.lastName, dateOfBirth: DEMO_DEPENDENT.dateOfBirth, gender: DEMO_DEPENDENT.sex });
+    await db.insert(patients).values({
+      userId: childUserId,
+      medicalRecordNumber: `MRN-DEMO-${childUserId.slice(0, 8)}`,
+      idType: DEMO_DEPENDENT.idType,
+      idNumberDigest: idDigest(DEMO_DEPENDENT.idType, DEMO_DEPENDENT.idNumber),
+      idNumberLast4: DEMO_DEPENDENT.idNumber.slice(-4),
+    });
+    await db.insert(patientGuardians).values({ patientUserId: childUserId, guardianUserId: patientUserId, kind: 'guardian', relationship: 'parent', scope: 'full', consentVersion: GUARDIAN_CONSENT_VERSION, grantedBy: patientUserId });
+    await db.insert(patientConsents).values({ patientUserId: childUserId, purpose: 'privacy_notice', status: 'granted', policyVersion: CONSENT_PURPOSES.privacy_notice.version, recordedBy: patientUserId });
+  }
+
+  // DOC-3/DOC-4 demo: a doctor waiting for the RMDC check, and one whose licence expired on 30 June. Each
+  // has a past booking with the demo patient, to show that a booking alone does not open the file.
+  const pendingDoctorUserId = await ensureUser(DEMO_ACCOUNTS.doctorPending, 'doctor', passwordHash);
+  const expiredDoctorUserId = await ensureUser(DEMO_ACCOUNTS.doctorExpired, 'doctor', passwordHash);
+  const pendingDoctorId = await ensureDoctor(pendingDoctorUserId, 'DEMO-MD-0003', 'General Practice', '5000.00', facilityId);
+  const expiredDoctorId = await ensureDoctor(expiredDoctorUserId, 'DEMO-MD-0004', 'General Practice', '5000.00', facilityId);
+  await db.update(doctors).set({ isActive: false }).where(eq(doctors.doctorId, pendingDoctorId));
+  for (const [userId, status, expiresOn, number] of [
+    [pendingDoctorUserId, 'pending', licenceYearEnd(kigaliDate(0)), 'DEMO-MD-0003'],
+    [expiredDoctorUserId, 'verified', '2026-06-30', 'DEMO-MD-0004'],
+  ] as const) {
+    const [cred] = await db.select({ id: professionalCredentials.credentialId }).from(professionalCredentials).where(and(eq(professionalCredentials.userId, userId), eq(professionalCredentials.kind, 'medical_licence'))).limit(1);
+    if (!cred) {
+      await db.insert(professionalCredentials).values({
+        userId, kind: 'medical_licence', issuer: 'Demo medical council', number, validFrom: '2025-07-01', expiresOn, status,
+        details: 'Demo data, not a real licence', ...(status === 'verified' ? { reviewedAt: new Date('2025-07-02'), reviewNotes: 'Demo account' } : {}),
+      });
+    }
+  }
+  for (const otherDoctorId of [pendingDoctorId, expiredDoctorId]) {
+    const [booked] = await db.select({ id: appointments.appointmentId }).from(appointments).where(and(eq(appointments.patientId, patientUserId), eq(appointments.doctorId, otherDoctorId))).limit(1);
+    if (!booked) {
+      await db.insert(appointments).values({ patientId: patientUserId, doctorId: otherDoctorId, appointmentType: 'consultation', appointmentStatus: 'completed', scheduledDate: kigaliDate(-10), scheduledTime: '11:00:00', consultationFee: '5000.00' });
+    }
   }
 
   // Demo patient: agreed to every consent purpose, so video calls and the rest can be tried.

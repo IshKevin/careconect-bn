@@ -82,12 +82,31 @@ export interface CredentialInput {
   issuer: string;
   number: string;
   issuedOn?: string;
+  /** DOC-4: first day of the licence year this licence covers. */
+  validFrom?: string;
   expiresOn?: string;
   details?: string;
 }
 
+/**
+ * DOC-4 (RMDC): medical licences are renewed every year with 1 July as the cut-off, so a licence is
+ * valid until 30 June at the latest: the 30 June after the licence year starts.
+ */
+export const licenceYearEnd = (start: string): string => {
+  const [y, m] = start.split('-').map(Number);
+  return `${m >= 7 ? y + 1 : y}-06-30`;
+};
+
 const checkDates = (c: CredentialInput) => {
   if (c.issuedOn && c.issuedOn > today()) throw new ValidationError('The issue date cannot be in the future');
+  if (c.kind === 'medical_licence' && c.expiresOn) {
+    const end = licenceYearEnd(c.validFrom ?? today());
+    if (c.expiresOn > end) {
+      throw new ValidationError(`A medical licence is renewed every year with 1 July as the cut-off: it is valid until ${end} at the latest`, [
+        { field: 'expiresOn', message: `On or before ${end}` },
+      ]);
+    }
+  }
   if (c.expiresOn && c.issuedOn && c.expiresOn <= c.issuedOn) throw new ValidationError('The expiry date must be after the issue date');
   if (c.expiresOn && c.expiresOn < today()) throw new ValidationError('This credential has already expired');
   if (c.kind.endsWith('_licence') && !c.expiresOn) {
@@ -111,6 +130,7 @@ export const submitCredential = async (user: { userId: string; userType: string 
         issuer: input.issuer,
         number: input.number,
         issuedOn: input.issuedOn ?? null,
+        validFrom: input.validFrom ?? null,
         expiresOn: input.expiresOn ?? null,
         details: input.details ?? null,
       })
@@ -169,6 +189,7 @@ export const registerDoctor = async (
         issuer: licence.issuer,
         number: licence.number,
         issuedOn: licence.issuedOn ?? null,
+        validFrom: licence.validFrom ?? null,
         expiresOn: licence.expiresOn ?? null,
         details: licence.details ?? null,
       });
@@ -239,7 +260,7 @@ export const listCredentialsForReview = async (filter: { status?: 'pending' | 'a
 export const reviewCredential = async (
   reviewerUserId: string,
   credentialId: string,
-  input: { decision: 'verified' | 'rejected' | 'revoked'; notes?: string; expiresOn?: string },
+  input: { decision: 'verified' | 'rejected' | 'revoked'; notes?: string; expiresOn?: string; rmdcChecked?: boolean; rmdcReference?: string },
 ) => {
   const [c] = await db.select().from(professionalCredentials).where(eq(professionalCredentials.credentialId, credentialId)).limit(1);
   if (!c) throw new NotFoundError('Credential');
@@ -253,9 +274,28 @@ export const reviewCredential = async (
     if (!expiresOn) throw new ValidationError('Record the licence expiry date before verifying it');
     if (expiresOn < today()) throw new ValidationError('This licence has expired');
   }
+  // DOC-2/DOC-3: a doctor's licence is approved only with its copy attached and after an RMDC check.
+  const rmdc = input.decision === 'verified' && c.kind === 'medical_licence';
+  if (rmdc) {
+    if (!c.documentFileId) throw new ValidationError('The doctor has not attached a copy of the licence yet');
+    if (!input.rmdcChecked || !input.rmdcReference?.trim()) {
+      throw new ValidationError('Check the licence with RMDC first (for example the online registry) and record where you checked it', [
+        { field: 'rmdcReference', message: 'Required to approve a medical licence' },
+      ]);
+    }
+    const end = licenceYearEnd(c.validFrom ?? today());
+    if (expiresOn! > end) throw new ValidationError(`A medical licence is valid until ${end} at the latest (1 July cut-off)`, [{ field: 'expiresOn', message: `On or before ${end}` }]);
+  }
   const [updated] = await db
     .update(professionalCredentials)
-    .set({ status: input.decision, reviewedBy: reviewerUserId, reviewedAt: new Date(), reviewNotes: input.notes ?? null, expiresOn: expiresOn ?? null })
+    .set({
+      status: input.decision,
+      reviewedBy: reviewerUserId,
+      reviewedAt: new Date(),
+      reviewNotes: input.notes ?? null,
+      expiresOn: expiresOn ?? null,
+      ...(rmdc ? { rmdcCheckedAt: new Date(), rmdcCheckedBy: reviewerUserId, rmdcReference: input.rmdcReference!.trim() } : {}),
+    })
     .where(and(eq(professionalCredentials.credentialId, credentialId), eq(professionalCredentials.status, c.status)))
     .returning();
   if (!updated) throw new ConflictError('Someone else reviewed this credential. Refresh and try again');
@@ -443,3 +483,60 @@ export const nameOf = async (userId: string | null | undefined) => {
   return p ? `${p.f} ${p.l}`.trim() : null;
 };
 
+
+// ---------------------------------------------------------------------------
+// DOC-1 / DOC-4: who is listed and bookable
+// ---------------------------------------------------------------------------
+
+/**
+ * SQL condition: the doctor account (a users.user_id column) holds a verified medical licence that has
+ * not expired (Kigali date). Unapproved (DOC-3) and expired (DOC-4) doctors are not listed or bookable.
+ */
+export const licensedDoctorSql = (userIdColumn: unknown) => sql`EXISTS (
+  SELECT 1 FROM professional_credentials pc
+  WHERE pc.user_id = ${userIdColumn} AND pc.kind = 'medical_licence' AND pc.status = 'verified'
+    AND (pc.expires_on IS NULL OR pc.expires_on >= (now() AT TIME ZONE 'Africa/Kigali')::date))`;
+
+export interface LicenceBadge {
+  status: 'licensed';
+  number: string;
+  issuer: string;
+  validTo: string | null;
+  checkedWithRmdcOn: string | null;
+}
+
+/** DOC-1: the public "licensed" badge for each listed doctor (by doctor user id). */
+export const licenceBadges = async (userIds: string[]): Promise<Map<string, LicenceBadge>> => {
+  const unique = [...new Set(userIds)];
+  const out = new Map<string, LicenceBadge>();
+  if (!unique.length) return out;
+  const rows = await db
+    .select()
+    .from(professionalCredentials)
+    .where(
+      and(
+        sql`${professionalCredentials.userId} IN (${sql.join(unique.map((id) => sql`${id}`), sql`, `)})`,
+        eq(professionalCredentials.kind, 'medical_licence'),
+        eq(professionalCredentials.status, 'verified'),
+        or(isNull(professionalCredentials.expiresOn), gte(professionalCredentials.expiresOn, today())),
+      ),
+    )
+    .orderBy(desc(professionalCredentials.expiresOn));
+  for (const r of rows) {
+    if (out.has(r.userId)) continue;
+    out.set(r.userId, {
+      status: 'licensed',
+      number: r.number,
+      issuer: r.issuer,
+      validTo: r.expiresOn,
+      checkedWithRmdcOn: r.rmdcCheckedAt ? r.rmdcCheckedAt.toISOString().slice(0, 10) : null,
+    });
+  }
+  return out;
+};
+
+/** DOC-3/DOC-4: throws unless the doctor can be booked right now. */
+export const assertBookableDoctor = async (doctorUserId: string) => {
+  const badge = (await licenceBadges([doctorUserId])).get(doctorUserId);
+  if (!badge) throw new ValidationError('This doctor cannot be booked: their practising licence is not approved or has expired');
+};

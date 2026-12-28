@@ -11,8 +11,8 @@ import { exportPatientRecord } from '../services/fhir.service';
 // :patientId is the patient's user ID, as in the other clinical routes.
 //
 // Roles: patients on the first route; doctors and nurses on the second. Admins are refused (clinical
-// export, not admin tooling). Sponsors are refused even when the patient granted them medical
-// access: a DRAFT CHOICE pending a product/legal decision. fhir.service repeats these checks.
+// export, not admin tooling). Guardians and caregivers are refused (they view the record in the
+// app only): a DRAFT CHOICE pending a product/legal decision. fhir.service repeats these checks.
 // Every export, allowed or refused after the role check, is written to the audit log (auditRead).
 
 const uuid = z.string().uuid();

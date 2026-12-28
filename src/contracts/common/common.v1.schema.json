@@ -72,8 +72,7 @@
         "nurse",
         "staff",
         "admin",
-        "super_admin",
-        "sponsor"
+        "super_admin"
       ]
     },
     "RwandaProvince": {

@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { refuseRemovedFields } from '../services/patient-identity.service';
 import { AuthService } from '../services/auth.service';
 import {
   userLoginSchema,
@@ -117,6 +118,7 @@ export class AuthController {
   async register(req: Request, res: Response): Promise<Response> {
     const startTime = Date.now();
     try {
+      refuseRemovedFields(req.body);
       const data = userRegistrationSchema.parse(req.body);
       const result = await this.authService.register(data);
       await this.recordAuthActivity(req, result.userId, 201);

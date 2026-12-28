@@ -24,6 +24,11 @@ export const professionalCredentials = pgTable('professional_credentials', {
   reviewNotes: varchar('review_notes', { length: 1000 }),
   // PF18: the licence document an admin checks (stored_files).
   documentFileId: uuid('document_file_id'),
+  // DOC-3/DOC-4 (migration 0034): start of the licence year and the administrator's RMDC check.
+  validFrom: date('valid_from', { mode: 'string' }),
+  rmdcCheckedAt: timestamp('rmdc_checked_at', { withTimezone: true }),
+  rmdcCheckedBy: uuid('rmdc_checked_by'),
+  rmdcReference: varchar('rmdc_reference', { length: 200 }),
 });
 
 export const profileChangeRequests = pgTable('profile_change_requests', {

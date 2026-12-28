@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { patientIdentitySchema, refuseRemovedFields } from '../services/patient-identity.service';
 import { AuthController } from '../controllers/auth.controller';
 import { authMiddleware } from '../middleware/authMiddleware';
 import { z } from 'zod';
@@ -51,7 +52,7 @@ router.post('/email-verification/confirm', authRateLimit, async (req, res, next)
 });
 
 // ---------------------------------------------------------------- Rwanda access: phone and SMS code
-// Patients and sponsors only. Staff keep email and password.
+// Patients only. Staff keep email and password.
 
 const phoneSchema = z.string().trim().min(9).max(20);
 const parseBody = <S extends z.ZodTypeAny>(schema: S, body: unknown): z.infer<S> => {
@@ -117,9 +118,8 @@ router.post('/phone/register', authRateLimit, async (req, res, next) => {
         lastName: z.string().trim().min(1, 'Last name is required').max(100),
         email: z.string().trim().email('Invalid email format').max(255).optional(),
         password: z.string().min(8, 'Password must be at least 8 characters').max(128).optional(),
-        userType: z.enum(['patient', 'sponsor']).optional(),
-      }),
-      req.body,
+      }).merge(patientIdentitySchema).strict(),
+      (refuseRemovedFields(req.body), req.body),
     );
     const result = await registerWithPhone(body as PhoneRegistration, { userAgent: req.get('User-Agent'), ipAddress: req.ip });
     await auditPhoneAuth(req, result.user.userId, 201);

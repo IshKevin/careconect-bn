@@ -3,6 +3,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { db } from '../config/database';
 import { patientConsents, users } from '../db/schemas';
 import { AuthorizationError, BaseError, NotFoundError, ValidationError } from '../utils/errors';
+import { guardianScope } from './permission.service';
 
 // PA06 / PF15 / PF16: consent per purpose. Each decision is stored as a new row, so the full
 // history is kept; the newest row for a purpose is the patient's current choice.
@@ -130,10 +131,15 @@ export const recordConsent = async (
   actor: Actor,
   purpose: ConsentPurpose,
   decision: ConsentDecision,
-  context: { ipAddress?: string } = {},
+  context: { ipAddress?: string; patientUserId?: string } = {},
 ) => {
   if (actor.userType !== 'patient') {
     throw new AuthorizationError('Only patients can record their own consent');
+  }
+  // PD10: a parent or guardian (full delegation) decides for the child they act for.
+  const patientUserId = context.patientUserId ?? actor.userId;
+  if (patientUserId !== actor.userId && (await guardianScope(actor.userId, patientUserId)) !== 'full') {
+    throw new AuthorizationError('Only the patient or their guardian can record this consent');
   }
   const definition = CONSENT_PURPOSES[purpose];
   if (!definition) throw new NotFoundError('Consent purpose');
@@ -141,20 +147,20 @@ export const recordConsent = async (
     throw new ValidationError(`${definition.title} cannot be withdrawn. To stop using IsanoMed, delete your account from your profile.`);
   }
 
-  const [user] = await db.select({ userType: users.userType }).from(users).where(eq(users.userId, actor.userId)).limit(1);
+  const [user] = await db.select({ userType: users.userType }).from(users).where(eq(users.userId, patientUserId)).limit(1);
   if (!user || user.userType !== 'patient') throw new AuthorizationError('Only patients can record consent');
 
-  const current = await latest(actor.userId, purpose);
+  const current = await latest(patientUserId, purpose);
   // Repeating the same decision on the same wording adds nothing to the history.
   if (current && current.status === decision && current.policyVersion === definition.version) {
-    return (await getConsentState(actor.userId)).find((item) => item.purpose === purpose)!;
+    return (await getConsentState(patientUserId)).find((item) => item.purpose === purpose)!;
   }
 
   await db.transaction(async (tx) => {
     const [row] = await tx
       .insert(patientConsents)
       .values({
-        patientUserId: actor.userId,
+        patientUserId,
         purpose,
         status: decision,
         policyVersion: definition.version,
@@ -166,13 +172,13 @@ export const recordConsent = async (
       {
         type: decision === 'granted' ? 'consent.granted' : 'consent.withdrawn',
         subjectId: row.consentId,
-        data: { patientId: actor.userId, purpose, policyVersion: definition.version },
+        data: { patientId: patientUserId, purpose, policyVersion: definition.version },
       },
       tx,
     );
   });
 
-  return (await getConsentState(actor.userId)).find((item) => item.purpose === purpose)!;
+  return (await getConsentState(patientUserId)).find((item) => item.purpose === purpose)!;
 };
 
 /** Used by the demo seed: agree to every purpose on the current wording. */

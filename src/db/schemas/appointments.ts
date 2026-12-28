@@ -1,4 +1,4 @@
-import { pgTable, uuid, pgEnum, date, time, decimal, timestamp, varchar } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, pgEnum, date, time, decimal, timestamp, varchar, integer } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { createSelectSchema } from 'drizzle-zod';
 import { z } from 'zod';
@@ -41,6 +41,20 @@ export const appointments = pgTable('appointments', {
   serviceId: uuid('service_id'),
   cancellationReason: varchar('cancellation_reason', { length: 500 }),
   cancelledBy: uuid('cancelled_by'),
+  // 0036 (BOOK-1..5, PAY-14..21): who pays, and the booking service fee. See booking-billing.ts.
+  payerType: varchar('payer_type', { length: 10 }).$type<'private' | 'insured' | 'mutuelle'>(),
+  insurerId: uuid('insurer_id'),
+  memberNumber: varchar('member_number', { length: 60 }),
+  bookedBy: varchar('booked_by', { length: 10 }).$type<'patient' | 'doctor'>().default('patient').notNull(),
+  bookingFeatureKey: varchar('booking_feature_key', { length: 60 }),
+  bookingFeeStatus: varchar('booking_fee_status', { length: 20 }).default('not_required').notNull(),
+  bookingFeeInvoiceId: uuid('booking_fee_invoice_id'),
+  confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+  paymentDeadlineAt: timestamp('payment_deadline_at', { withTimezone: true }),
+  feeReminderSentAt: timestamp('fee_reminder_sent_at', { withTimezone: true }),
+  releasedAt: timestamp('released_at', { withTimezone: true }),
+  dateChanges: integer('date_changes').default(0).notNull(),
+  transferReminderSentAt: timestamp('transfer_reminder_sent_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -145,6 +159,11 @@ export const bookAppointmentSchema = z.object({
     message: 'Appointment date cannot be in the past',
   }),
   scheduledTime: z.string().regex(timeRegex, 'Time must be in HH:MM:SS format'),
+  // BOOK-1 (0036): who pays. Required when a patient books (checked by the service); insured patients
+  // also give the insurer and member number. Mutuelle is the CBHI scheme (no insurer to choose).
+  payerType: z.enum(['private', 'insured', 'mutuelle']).optional(),
+  insurerId: z.string().uuid('Invalid insurer ID').optional(),
+  memberNumber: z.string().trim().min(2, 'Enter the member number').max(60, 'The member number is too long').optional(),
 });
 
 export const doctorBookAppointmentSchema = bookAppointmentSchema

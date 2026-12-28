@@ -1,10 +1,15 @@
-import { pgTable, uuid, text, timestamp } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, timestamp, varchar, smallint, integer, jsonb, date } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { createSelectSchema } from 'drizzle-zod';
 import { z } from 'zod';
 import { appointments } from './appointments';
 import { users } from './users';
 import { doctors } from './doctors';
+
+export const CONSULTATION_STATUSES = ['draft', 'awaiting_results', 'signed'] as const;
+export type ConsultationStatus = (typeof CONSULTATION_STATUSES)[number];
+export interface ChiefComplaint { complaint: string; duration: string | null }
+export interface ExamFinding { system: string; finding: string }
 
 // Consultations table
 export const consultations = pgTable('consultations', {
@@ -14,6 +19,27 @@ export const consultations = pgTable('consultations', {
   doctorId: uuid('doctor_id').references(() => doctors.doctorId, { onDelete: 'restrict' }).notNull(),
   finalNotes: text('notes').notNull(),
   interimNotes: text('interim_notes'),
+  // EMR-1..7 (migration 0035): the consultation form. Status draft -> (awaiting_results) -> signed.
+  status: varchar('status', { length: 20 }).$type<ConsultationStatus>().notNull().default('draft'),
+  currentStep: smallint('current_step').notNull().default(1),
+  chiefComplaints: jsonb('chief_complaints').$type<ChiefComplaint[]>().notNull().default([]),
+  examFindings: jsonb('exam_findings').$type<ExamFinding[]>().notNull().default([]),
+  examNotDoneReason: varchar('exam_not_done_reason', { length: 300 }),
+  allergyStatus: varchar('allergy_status', { length: 20 }).$type<'none_known' | 'recorded'>(),
+  planTreatment: text('plan_treatment'),
+  planAdvice: text('plan_advice'),
+  followUpDate: date('follow_up_date', { mode: 'string' }),
+  draftVersion: integer('draft_version').notNull().default(1),
+  draftSavedAt: timestamp('draft_saved_at', { withTimezone: true }),
+  awaitingResultsSince: timestamp('awaiting_results_since', { withTimezone: true }),
+  startedBy: uuid('started_by'),
+  signedBy: uuid('signed_by'),
+  signedAt: timestamp('signed_at', { withTimezone: true }),
+  signedName: varchar('signed_name', { length: 200 }),
+  signedLicenceNumber: varchar('signed_licence_number', { length: 100 }),
+  signedSnapshot: jsonb('signed_snapshot').$type<Record<string, unknown>>(),
+  contentHash: varchar('content_hash', { length: 64 }),
+  signature: varchar('signature', { length: 128 }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

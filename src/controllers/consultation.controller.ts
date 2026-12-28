@@ -5,20 +5,19 @@ import {
   assertCanActForPatient,
   assertCanReadMedicalRecord,
   assertCanViewConsultation,
+  canWriteMedicalRecord,
   getDoctorIdForUser,
 } from '../services/access.service';
 import { AuthorizationError } from '../utils/errors';
 import { createConsultationSchema, updateConsultationSchema } from '../db/schemas/consultations';
 import { z } from 'zod';
 
-const isStaff = (userType: string) => userType === 'admin' || userType === 'super_admin';
-
 const consultationService = new ConsultationService();
 
-// PC07: patients and sponsors see the doctor's final notes, not the working (interim) notes a doctor
-// keeps during a consultation.
+// PC07: patients (and their guardians) see the doctor's final notes, not the working (interim) notes
+// a doctor keeps during a consultation.
 const forViewer = <T>(userType: string, value: T): T => {
-    if (userType !== 'patient' && userType !== 'sponsor') return value;
+    if (userType !== 'patient') return value;
     const strip = (item: any) => (item && typeof item === 'object' ? { ...item, interimNotes: undefined } : item);
     const v: any = value;
     if (Array.isArray(v)) return v.map(strip) as T;
@@ -44,16 +43,19 @@ export const listConsultations = async (req: Request, res: Response, next: NextF
     try {
         const filters: any = { ...(req.query as any) };
         const user = req.user!;
-        if (user.userType === 'patient' || user.userType === 'sponsor') {
-            // Patients and sponsors list consultations only for a patient they may read.
-            const patientId = filters.patientId ?? (user.userType === 'patient' ? user.userId : undefined);
-            if (!patientId) throw new AuthorizationError('patientId is required');
+        if (user.userType === 'patient') {
+            // Patients (and guardians) list consultations only for a patient they may read.
+            const patientId = filters.patientId ?? user.userId;
             await assertCanReadMedicalRecord(user, patientId);
             filters.patientId = patientId;
         } else if (user.userType === 'doctor') {
             const doctorId = await getDoctorIdForUser(user.userId);
             if (!doctorId) throw new AuthorizationError('No doctor profile for this account');
             filters.doctorId = doctorId;
+        } else {
+            // Everyone else (nurses; never platform admins) only for one patient whose file they may read.
+            if (!filters.patientId) throw new AuthorizationError('Consultations are part of the clinical file');
+            await assertCanReadMedicalRecord(user, filters.patientId);
         }
         const consultations = await consultationService.listConsultations(filters);
         res.json(forViewer(user.userType, consultations));
@@ -78,7 +80,8 @@ export const updateConsultation = async (req: Request, res: Response, next: Next
         const data = updateConsultationSchema.parse(req.body);
         const current = await consultationService.getConsultation(req.params.consultation_id);
         const doctorId = await getDoctorIdForUser(req.user!.userId);
-        if (!isStaff(req.user!.userType) && doctorId !== current.doctorId) {
+        res.locals.auditSubjectUserId = current.patientId;
+        if (!doctorId || doctorId !== current.doctorId || !(await canWriteMedicalRecord(req.user!, current.patientId))) {
             throw new AuthorizationError('Only the treating doctor can update this consultation');
         }
         const updated = await consultationService.updateConsultation(req.params.consultation_id, req.user!.userId, data);
@@ -110,11 +113,10 @@ export const getPatientConsultationHistory = async (req: Request, res: Response,
 
 export const getDoctorConsultations = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        if (!isStaff(req.user!.userType)) {
-            const ownDoctorId = req.user!.userType === 'doctor' ? await getDoctorIdForUser(req.user!.userId) : null;
-            if (!ownDoctorId || ownDoctorId !== req.params.doctorId) {
-                throw new AuthorizationError('You can only view your own consultations');
-            }
+        // Platform admins no longer read consultations (they hold no clinical access).
+        const ownDoctorId = req.user!.userType === 'doctor' ? await getDoctorIdForUser(req.user!.userId) : null;
+        if (!ownDoctorId || ownDoctorId !== req.params.doctorId) {
+            throw new AuthorizationError('You can only view your own consultations');
         }
         const history = await consultationService.getDoctorConsultations(req.params.doctorId, {
             startDate: req.query.startDate as string,

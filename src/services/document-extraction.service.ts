@@ -16,7 +16,7 @@ import {
   type DocumentExtractionItem,
 } from '../db/schemas';
 import { AuthorizationError, ConflictError, NotFoundError, ServiceUnavailableError, ValidationError } from '../utils/errors';
-import { canReadMedicalRecord, type AccessRequester } from './access.service';
+import { canReadMedicalRecord, canWriteMedicalRecord, type AccessRequester } from './access.service';
 import { callAi, type DocumentsResult } from './ai-client.service';
 import { releaseCheck } from './clinical-release.service';
 import { assertConsent } from './consent.service';
@@ -148,7 +148,6 @@ export const listExtractions = async (actor: AccessRequester, documentId: string
 /** Reads one document with the AI service. Items are stored as unverified suggestions. */
 export const extractDocument = async (actor: AccessRequester, documentId: string, language = 'en') => {
   const { doc } = await documentAccess(actor, documentId);
-  if (actor.userType === 'sponsor') throw new AuthorizationError('Only the patient or their care team can read documents with AI');
   const list = usableList();
   if (!list) throw new ServiceUnavailableError(NOT_AVAILABLE);
   await assertConsent(
@@ -291,6 +290,11 @@ export const reviewItem = async (actor: AccessRequester, itemId: string, input: 
     return itemView(row, await names([row.reviewedBy]), kindLabels());
   }
 
+  // ACC-6: accepting a suggestion adds it to the clinical file, which only the treating doctor changes.
+  // The patient can still reject a suggestion that is wrong.
+  if (isPatient || !(await canWriteMedicalRecord(actor, item.patientUserId))) {
+    throw new AuthorizationError('Only the treating doctor adds items to the medical record. You can reject a suggestion that is wrong.');
+  }
   const text = (input.text ?? item.text).trim();
   const detail = input.detail === undefined ? item.detail : input.detail?.trim() || null;
   if (!text) throw new ValidationError('The accepted text cannot be empty');

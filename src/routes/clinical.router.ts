@@ -120,6 +120,7 @@ const licenceSchema = z.object({
   issuer: text(200),
   number: text(100),
   issuedOn: date.optional(),
+  validFrom: date.optional(),
   expiresOn: date.optional(),
   details: z.string().trim().max(1000).optional(),
 });
@@ -393,7 +394,7 @@ router.post(
   requireAdmin,
   auditActivity,
   wrap((req) =>
-    reviewCredential(me(req).userId, id(req, 'credentialId'), parse(z.object({ decision: z.enum(['verified', 'rejected', 'revoked']), notes: z.string().trim().max(1000).optional(), expiresOn: date.optional() }), req.body) as never),
+    reviewCredential(me(req).userId, id(req, 'credentialId'), parse(z.object({ decision: z.enum(['verified', 'rejected', 'revoked']), notes: z.string().trim().max(1000).optional(), expiresOn: date.optional(), rmdcChecked: z.boolean().optional(), rmdcReference: z.string().trim().max(200).optional() }), req.body) as never),
   ),
 );
 router.get('/admin/profile-changes', requireAuth, requireAdmin, wrap(() => listProfileChanges()));

@@ -2,7 +2,7 @@ import { pgTable, uuid, varchar, timestamp, integer, char, boolean, date } from 
 import { users } from './users';
 
 // PF18 / PA08. See migration 0024_file_storage.sql.
-export const FILE_PURPOSES = ['patient_document', 'credential_document', 'facility_licence', 'lab_result_attachment', 'reading_photo'] as const;
+export const FILE_PURPOSES = ['patient_document', 'credential_document', 'facility_licence', 'lab_result_attachment', 'reading_photo', 'consultation_attachment'] as const;
 export type FilePurpose = (typeof FILE_PURPOSES)[number];
 export const SCAN_STATUSES = ['pending', 'clean', 'infected', 'error', 'not_scanned'] as const;
 export type ScanStatus = (typeof SCAN_STATUSES)[number];

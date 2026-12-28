@@ -252,7 +252,7 @@ describe('paying by mobile money', () => {
     mockSelects.push([invoice]);
     const service = new PaymentService({ mtn_momo: mtn, airtel_money: fakeProvider('airtel_money') });
     await expect(service.initiateMobileMoney({ invoiceId: INVOICE, operator: 'mtn_momo', phoneNumber: '0788123456' }, { userId: 'a7b3b0d7-e771-4e52-8d0d-b5de63a04123', userType: 'patient' }))
-      .rejects.toThrow('You can only pay invoices for yourself or a patient you sponsor');
+      .rejects.toThrow('You can only pay invoices for yourself or a patient you are guardian for');
     expect(mtn.requestToPay).not.toHaveBeenCalled();
     expect(mockWrites).toHaveLength(0);
   });

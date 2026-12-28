@@ -4,13 +4,16 @@ import { z } from 'zod';
 import { locationInputSchema } from '../../utils/rwanda-locations';
 
 // Enums
+// 'sponsor' stays in the database enum only for closed historical accounts (migration 0034); no API
+// creates, assigns or signs in a sponsor any more.
 export const userTypeEnum = pgEnum('user_type', ['patient', 'doctor', 'nurse', 'staff', 'admin', 'super_admin', 'sponsor']);
+export const ACCOUNT_USER_TYPES = ['patient', 'doctor', 'nurse', 'staff', 'admin', 'super_admin'] as const;
 export const accountStatusEnum = pgEnum('account_status', ['active', 'inactive', 'suspended', 'pending_verification']);
 
 // Users table
 export const users = pgTable('users', {
   userId: uuid('user_id').primaryKey().defaultRandom().notNull(),
-  // Null for a patient or sponsor who signed up with a phone number only (migration 0029).
+  // Null for a patient who signed up with a phone number only (migration 0029), or a child registered by a guardian (0034).
   email: varchar('email', { length: 255 }).unique(),
   phoneNumber: varchar('phone_number', { length: 20 }).unique(),
   passwordHash: varchar('password_hash', { length: 255 }).notNull(),
@@ -34,7 +37,7 @@ export const insertUserSchema = z.object({
   email: z.string().email('Invalid email format'),
   phoneNumber: z.string().regex(/^\+250\d{9}$/, 'Phone number must be in format +250XXXXXXXXX').optional(),
   passwordHash: z.string().min(60, 'Password hash must be valid BCrypt hash'),
-  userType: z.enum(['patient', 'doctor', 'nurse', 'staff', 'admin', 'super_admin', 'sponsor']),
+  userType: z.enum(ACCOUNT_USER_TYPES),
   accountStatus: z.enum(['active', 'inactive', 'suspended', 'pending_verification']).default('active'),
   emailVerified: z.string().optional(),
   phoneVerified: z.string().optional(),
@@ -67,8 +70,8 @@ export const adminUpdateUserSchema = z.object({
 }).strict();
 
 // Authentication schemas
-// Email and password (everyone), or a confirmed +250 phone number and password (patients and
-// sponsors who chose a password; they can also sign in with an SMS code, see phone-auth.service).
+// Email and password (everyone), or a confirmed +250 phone number and password (patients who chose a
+// password; they can also sign in with an SMS code, see phone-auth.service).
 export const userLoginSchema = z
   .object({
     email: z.string().email('Invalid email format').optional(),
@@ -80,14 +83,30 @@ export const userLoginSchema = z
     path: ['email'],
   });
 
-export const userRegistrationSchema = z.object({
-  email: z.string().email('Invalid email format'),
-  phoneNumber: z.string().regex(/^\+250\d{9}$/, 'Phone number must be in format +250XXXXXXXXX'),
-  password: z.string().min(8, 'Password must be at least 8 characters').max(128, 'Password too long'),
-  userType: z.enum(['patient', 'doctor', 'nurse', 'staff', 'sponsor']), // Patients, clinicians, facility staff (section 9) and sponsors can register directly
-  firstName: z.string().min(1, 'First name is required').max(100, 'First name too long'),
-  lastName: z.string().min(1, 'Last name is required').max(100, 'Last name too long'),
-});
+// Patients, clinicians and facility staff (section 9) register directly. Sponsor accounts no longer exist.
+// REG-1: a patient registers with identification only (date of birth, sex, identity document, telephone
+// and data-use consent); medical history, allergies, medicines and sponsors are refused (patient-identity.service).
+export const userRegistrationSchema = z
+  .object({
+    email: z.string().email('Invalid email format'),
+    phoneNumber: z.string().regex(/^\+250\d{9}$/, 'Phone number must be in format +250XXXXXXXXX'),
+    password: z.string().min(8, 'Password must be at least 8 characters').max(128, 'Password too long'),
+    userType: z.enum(['patient', 'doctor', 'nurse', 'staff']),
+    firstName: z.string().min(1, 'First name is required').max(100, 'First name too long'),
+    lastName: z.string().min(1, 'Last name is required').max(100, 'Last name too long'),
+    dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD').optional(),
+    sex: z.enum(['male', 'female', 'other']).optional(),
+    idType: z.enum(['national_id', 'passport', 'refugee_id', 'birth_certificate']).optional(),
+    idNumber: z.string().trim().min(4).max(40).optional(),
+    dataUseConsent: z.object({ accepted: z.literal(true), version: z.string().trim().min(1).max(20) }).strict().optional(),
+  })
+  .strict()
+  .superRefine((data, context) => {
+    if (data.userType !== 'patient') return;
+    for (const field of ['dateOfBirth', 'sex', 'idType', 'idNumber', 'dataUseConsent'] as const) {
+      if (data[field] === undefined) context.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: 'Required for patients' });
+    }
+  });
 
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, 'Current password is required'),
@@ -149,7 +168,7 @@ export const createUserByAdminSchema = z.object({
   email: z.string().email('Invalid email format'),
   phoneNumber: z.string().regex(/^\+250\d{9}$/, 'Phone number must be in format +250XXXXXXXXX'),
   password: z.string().min(8, 'Password must be at least 8 characters').max(128, 'Password too long'),
-  userType: z.enum(['patient', 'doctor', 'nurse', 'staff', 'admin', 'super_admin', 'sponsor']),
+  userType: z.enum(ACCOUNT_USER_TYPES),
   firstName: z.string().min(1, 'First name is required').max(100, 'First name too long'),
   lastName: z.string().min(1, 'Last name is required').max(100, 'Last name too long'),
   accountStatus: z.enum(['active', 'inactive', 'suspended', 'pending_verification']).default('active'),
@@ -161,7 +180,7 @@ export const updateUserStatusSchema = z.object({
 });
 
 export const updateUserRoleSchema = z.object({
-  userType: z.enum(['patient', 'doctor', 'nurse', 'staff', 'admin', 'super_admin', 'sponsor']),
+  userType: z.enum(ACCOUNT_USER_TYPES),
   medicalLicenseNumber: z.string().trim().min(1).max(50).optional(),
   specialty: z.string().trim().min(1).max(100).optional(),
 }).superRefine((data, context) => {
@@ -263,5 +282,5 @@ export type UserWithProfile = z.infer<typeof userWithProfileSchema>;
 export type SecurityLog = z.infer<typeof securityLogSchema>;
 
 // Enum types
-export type UserType = 'patient' | 'doctor' | 'admin' | 'super_admin' | 'sponsor';
+export type UserType = (typeof ACCOUNT_USER_TYPES)[number];
 export type AccountStatus = 'active' | 'inactive' | 'suspended' | 'pending_verification';

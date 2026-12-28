@@ -54,12 +54,11 @@ const checkOperatingLicence = (input: { licenceNumber?: string | null; licenceIs
 };
 
 /**
- * FA01: anyone with a verified, non-sponsor account can submit a facility for verification. It
+ * FA01: anyone with a verified account can submit a facility for verification. It
  * creates a pending organization and facility, and a pending facility-admin membership for the
  * registrant. None of it gives access or can take bookings until a platform admin approves it.
  */
 export const registerFacility = async (actor: FacilityActor, input: RegistrationInput) => {
-  if (actor.userType === 'sponsor') throw new AuthorizationError('Sponsor accounts cannot register a facility');
   await assertEmailVerified(actor.userId);
   if (needsOperatingLicence(input.facilityType)) checkOperatingLicence(input);
 

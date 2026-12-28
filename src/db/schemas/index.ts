@@ -282,3 +282,6 @@ export * from './health-signals';
 export * from './phone-access';
 export * from './isano';
 export * from './screening';
+export * from './access';
+export * from './emr';
+export * from './booking-billing';

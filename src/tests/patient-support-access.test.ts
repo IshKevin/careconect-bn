@@ -75,7 +75,7 @@ describe('correction review access (PA10)', () => {
   it('only doctors and nurses review requests', async () => {
     await expect(reviewQueue({ userId: 'a', userType: 'patient' })).rejects.toThrow(/Only clinicians/);
     await expect(reviewQueue({ userId: 'a', userType: 'admin' })).rejects.toThrow(/Only clinicians/);
-    await expect(decideCorrection({ userId: 'a', userType: 'sponsor' }, request.requestId, { decision: 'accept', note: 'ok then' })).rejects.toThrow(/Only clinicians/);
+    await expect(decideCorrection({ userId: 'a', userType: 'staff' }, request.requestId, { decision: 'accept', note: 'ok then' })).rejects.toThrow(/Only clinicians/);
     expect(mockCalls).toEqual([]);
   });
 

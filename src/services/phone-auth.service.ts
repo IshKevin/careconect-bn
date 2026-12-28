@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'crypto';
+import { assertIdentityDocumentFree, validateIdentity, writePatientIdentity, type PatientIdentityInput } from './patient-identity.service';
 import * as bcrypt from 'bcrypt';
 import * as jwt from 'jsonwebtoken';
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
@@ -16,7 +17,7 @@ import { revokeAllUserSessions, type SessionContext } from './session.service';
 import { AuthService, PHONE_SIGN_IN_TYPES, normalizeEmail } from './auth.service';
 
 // Rwanda access: sign in, sign up and reset a password with a one-time code sent by SMS, so people
-// without an email address can use IsanoMed. Patients and sponsors only; staff keep email and
+// without an email address can use IsanoMed. Patients only; staff keep email and
 // password (PF02), and MFA (PF05) is separate.
 //
 // Security rules (tested in src/tests/phone-auth.test.ts):
@@ -187,7 +188,7 @@ const eligible = (purpose: PhoneCodePurpose, account: PhoneAccount | null): bool
     // New numbers get a code too (that is how sign-up starts). Staff numbers do not.
     return !account || PHONE_SIGN_IN_TYPES.includes(account.userType);
   }
-  // Reset: only an existing patient or sponsor whose number is confirmed, never a shared demo account.
+  // Reset: only an existing patient whose number is confirmed, never a shared demo account.
   return Boolean(account && PHONE_SIGN_IN_TYPES.includes(account.userType) && account.phoneVerified && !isDemoEmail(account.email));
 };
 
@@ -308,13 +309,12 @@ export const signInWithCode = async (
   return { status: 'signed_in', ...(await authService.issueSignIn(user, context)) };
 };
 
-export interface PhoneRegistration {
+export interface PhoneRegistration extends PatientIdentityInput {
   registrationToken: string;
   firstName: string;
   lastName: string;
   email?: string;
   password?: string;
-  userType?: 'patient' | 'sponsor';
 }
 
 export const registerWithPhone = async (input: PhoneRegistration, context: SessionContext = {}) => {
@@ -323,7 +323,10 @@ export const registerWithPhone = async (input: PhoneRegistration, context: Sessi
     throw new AuthorizationError('New registrations are closed at the moment. Please contact support.');
   }
   const email = input.email ? normalizeEmail(input.email) : null;
-  const userType = input.userType ?? 'patient';
+  // Only patients sign up by phone (sponsor accounts no longer exist). REG-1: identification only.
+  const userType = 'patient' as const;
+  validateIdentity(input);
+  await assertIdentityDocumentFree(input.idType, input.idNumber);
   // Without a password the account signs in by SMS code only; the stored hash matches no password.
   const passwordHash = await bcrypt.hash(input.password ?? randomBytes(32).toString('base64url'), config.encryption.saltRounds);
 
@@ -344,7 +347,8 @@ export const registerWithPhone = async (input: PhoneRegistration, context: Sessi
         updatedAt: now,
       });
       await tx.insert(userProfiles).values({ profileId: randomUUID(), userId, firstName: input.firstName, lastName: input.lastName, createdAt: now, updatedAt: now });
-      if (userType === 'patient') {
+      await writePatientIdentity(tx, userId, input, userId, { ipAddress: context.ipAddress });
+      {
         await publishEvent(
           {
             type: 'patient.registered',

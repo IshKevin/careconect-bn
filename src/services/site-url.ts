@@ -2,7 +2,7 @@ import { config } from '../config/env';
 
 /**
  * Section 2.2: each audience has its own web address.
- *   app.isanomed.org       patients and sponsors (patients mainly use the mobile app)
+ *   app.isanomed.org       patients (who mainly use the mobile app)
  *   clinical.isanomed.org  doctors, nurses and emergency responders
  *   facility.isanomed.org  facility, pharmacy and laboratory staff
  *   admin.isanomed.org     platform administration
@@ -18,7 +18,7 @@ export const siteOfPath = (path: string): Site | null => {
   if (under(path, '/admin')) return 'admin';
   if (under(path, '/doctor') || under(path, '/clinical') || under(path, '/emergency')) return 'clinical';
   if (under(path, '/facility')) return 'facility';
-  if (under(path, '/patient') || under(path, '/sponsor') || under(path, '/emergency-contact')) return 'app';
+  if (under(path, '/patient') || under(path, '/emergency-contact')) return 'app';
   return null;
 };
 

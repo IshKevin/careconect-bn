@@ -307,15 +307,16 @@ export const clinicianQueue = async (actor: Actor, status: QueueFilter = 'open')
       },
       doctor: r.assignedTo ? { userId: r.assignedTo, name: await nameOf(r.assignedTo) } : null,
       aiSummary: r.summary.ai,
-      proposal: r.proposal ? { outcome: r.proposal.outcome, protocolId: r.proposal.protocol?.id ?? null, draft: r.proposal.draft } : null,
+      // Platform admins oversee the queue without clinical content (physician demo: no clinical access).
+      proposal: r.proposal && !isAdmin(actor) ? { outcome: r.proposal.outcome, protocolId: r.proposal.protocol?.id ?? null, draft: r.proposal.draft } : null,
     });
   }
   return out;
 };
 
-/** Who may open a request: the doctor holding it, a doctor who already cares for the patient, admins. */
+/** Who may open a request: the doctor holding it, or a doctor who already cares for the patient (never platform admins). */
 const assertCanOpen = async (actor: Actor, r: TreatmentRequestRow) => {
-  if (isAdmin(actor) || r.assignedTo === actor.userId) return;
+  if (r.assignedTo === actor.userId && !isAdmin(actor)) return;
   if (actor.userType === 'doctor' && (await canReadMedicalRecord(actor, r.patientUserId))) return;
   throw new AuthorizationError(r.status === 'pending' ? 'Claim this request to open it' : 'This request is held by another doctor');
 };

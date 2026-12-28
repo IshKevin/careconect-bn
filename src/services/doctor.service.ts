@@ -1,4 +1,5 @@
 import { eq, and, like, ilike, or, sql } from 'drizzle-orm';
+import { licenceBadges, licensedDoctorSql, type LicenceBadge } from './professional.service';
 import { db } from '../config/database';
 import { users, userProfiles, doctors, facilities, organizations } from '../db/schemas';
 import { AppointmentService } from './appointment.service';
@@ -368,10 +369,14 @@ export class DoctorService {
   }
 
   // Get doctor profile for public display
-  async getDoctorProfile(doctorId: string): Promise<DoctorProfile> {
+  async getDoctorProfile(doctorId: string): Promise<DoctorProfile & { licence: LicenceBadge }> {
     const doctorData = await this.getDoctor(doctorId);
-    
+    // DOC-1/DOC-3/DOC-4: an unapproved or expired doctor is not listed publicly.
+    const licence = (await licenceBadges([doctorData.userId])).get(doctorData.userId);
+    if (!licence || !doctorData.isActive) throw new NotFoundError('Doctor');
+
     return {
+      licence,
       doctorId: doctorData.doctorId,
       firstName: doctorData.user.profile?.firstName || '',
       lastName: doctorData.user.profile?.lastName || '',
@@ -408,6 +413,8 @@ export class DoctorService {
       eq(doctors.isActive, true),
       eq(users.accountStatus, 'active'),
       sql`(${doctors.facilityId} IS NULL OR (${facilities.verificationStatus} = 'verified' AND ${organizations.status} = 'active'))`,
+      // DOC-1/DOC-3/DOC-4: only approved doctors with a valid practising licence are listed.
+      licensedDoctorSql(doctors.userId),
     ];
     if (filters.specialty) conditions.push(eq(doctors.specialty, filters.specialty as never));
     if (filters.facilityId) conditions.push(eq(doctors.facilityId, filters.facilityId));
@@ -454,13 +461,17 @@ export class DoctorService {
     }
 
     const total = matching.length;
+    const pageRows = matching.slice((page - 1) * limit, page * limit);
+    const badges = await licenceBadges(pageRows.map((d) => d.userId));
     return {
-      doctors: matching.slice((page - 1) * limit, page * limit).map((doctor) => ({
+      doctors: pageRows.map((doctor) => ({
         doctorId: doctor.doctorId,
         userId: doctor.userId,
         facilityId: doctor.facilityId,
         facilityName: doctor.facilityName,
         medicalLicenseNumber: doctor.medicalLicenseNumber,
+        // DOC-1: the public "licensed" badge (number, valid until 30 June, when RMDC was checked).
+        licence: badges.get(doctor.userId) ?? null,
         specialty: doctor.specialty,
         consultationFee: doctor.consultationFee,
         isActive: doctor.isActive,

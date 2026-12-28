@@ -13,7 +13,7 @@ import { AuthorizationError, ValidationError } from '../utils/errors';
 // - allowSelfSignup: false closes POST /auth/register (admins can still create accounts).
 // - emailNotifications: false stops appointment confirmations and payment receipts.
 //   Security emails (password reset, email verification) are always sent.
-// - patientChangeCutoffHours: patients (and sponsors) cannot cancel or move an appointment that
+// - patientChangeCutoffHours: patients (and their guardians) cannot cancel or move an appointment that
 //   starts within this many hours (PC03 facility policy); the doctor can still change it.
 // - aiExtractEnabled / aiInterviewEnabled / aiSummaryEnabled / aiExplainEnabled / aiDocumentsEnabled (AI16 kill switch): false stops the
 //   backend calling that AI capability (at once on this server, within 15 seconds on others).

@@ -18,7 +18,6 @@ import {
 } from '../services/insurance.service';
 import { actOnClaim, claimableInvoices, claimDetail, createClaim, listClaims, reconciliation, type ClaimAction } from '../services/claims.service';
 import { getCostSplit, setCostSplit } from '../services/cost-split.service';
-import { decideSponsor, myProfile, sponsorHistory, submitProfile, verificationQueue as sponsorQueue } from '../services/sponsor-verification.service';
 import { checkIdentityWithProvider, identityDetail, identityStatus, recordManualIdentityCheck, revokeIdentityCheck } from '../services/identity.service';
 import { partnerDispatchEvent } from '../services/dispatch.service';
 
@@ -28,8 +27,6 @@ import { partnerDispatchEvent } from '../services/dispatch.service';
 //   /api/v1/insurers                 active insurers, for patients
 //   /api/v1/insurance/...            coverages and their checks (CC08, CC09)
 //   /api/v1/claims/...               claims and reconciliation (CC10)
-//   /api/v1/sponsor-profile          the sponsor's own details (CC04)
-//   /api/v1/admin/sponsors/...       sponsor verification (CC04)
 //   /api/v1/identity/me, /api/v1/admin/identity/...  identity checks (CC12)
 //   /api/v1/integrations/emergency/:partnerId/events  signed partner calls (CC13)
 // Emergency dispatch requests are on the emergency router, next to the cases they belong to.
@@ -173,24 +170,6 @@ r.post('/claims/:claimId/actions', requireAuth, auditActivity, wrap((req) => act
   z.object({ action: z.literal('record_payment'), amountPaid: z.number().positive(), note: z.string().trim().max(1000).optional() }),
   z.object({ action: z.literal('cancel'), note: z.string().trim().min(5).max(1000) }),
 ]), req.body) as ClaimAction)));
-
-// ------------------------------------------------------------------ sponsors
-const sponsorOnly = [requireAuth, requireRole(['sponsor'])];
-r.get('/sponsor-profile', ...sponsorOnly, wrap((req) => myProfile(req.user!.userId)));
-r.put('/sponsor-profile', ...sponsorOnly, auditActivity, wrap((req) => submitProfile(req.user!.userId, parse(z.object({
-  sponsorType: z.enum(['individual', 'organization']),
-  organizationName: z.string().trim().max(200).optional(),
-  registrationNumber: z.string().trim().max(100).optional(),
-  country: z.string().trim().length(2).optional(),
-  evidenceReference: z.string().trim().max(300).optional(),
-}), req.body) as Parameters<typeof submitProfile>[1])));
-r.get('/admin/sponsors', ...admin, wrap((req) =>
-  sponsorQueue(parse(z.enum(['unverified', 'pending', 'verified', 'rejected', 'suspended', 'all']).default('pending'), req.query.status))));
-r.get('/admin/sponsors/:userId/history', ...admin, wrap((req) => sponsorHistory(id(req, 'userId'))));
-r.post('/admin/sponsors/:userId/decision', ...admin, auditActivity, wrap((req) => {
-  const body = parse(z.object({ decision: z.enum(['verify', 'reject', 'suspend', 'reinstate']), note: z.string().trim().max(1000).optional() }), req.body);
-  return decideSponsor(req.user!.userId, id(req, 'userId'), body.decision, body.note);
-}));
 
 // ------------------------------------------------------------------ identity
 const docBody = { documentType: z.enum(['national_id', 'passport', 'refugee_id']), documentNumber: z.string().trim().min(5).max(40) };

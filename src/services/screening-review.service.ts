@@ -150,7 +150,8 @@ export const reviewQueue = async (actor: Actor, status: ReviewFilter = 'open') =
       status: r.status,
       urgent: r.urgent,
       engineLevel: r.engineResult.level,
-      summary: r.engineResult.summary,
+      // Platform admins oversee the queue without clinical content.
+      summary: isAdmin(actor) ? null : r.engineResult.summary,
       programme: r.programmeId ? { programmeId: r.programmeId, title } : null,
       createdAt: r.createdAt,
       patient: {
@@ -167,7 +168,7 @@ export const reviewQueue = async (actor: Actor, status: ReviewFilter = 'open') =
 };
 
 const assertCanOpen = async (actor: Actor, r: ScreeningReviewRow) => {
-  if (isAdmin(actor) || r.assignedTo === actor.userId) return;
+  if (r.assignedTo === actor.userId && !isAdmin(actor)) return;
   if (actor.userType === 'doctor' && (await canReadMedicalRecord(actor, r.patientUserId))) return;
   throw new AuthorizationError(r.status === 'pending' ? 'Claim this review to open it' : 'This review is held by another doctor');
 };

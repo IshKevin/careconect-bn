@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, decimal, pgEnum, date, timestamp, text } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, decimal, pgEnum, date, timestamp, text, boolean } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { createSelectSchema } from 'drizzle-zod';
 import { z } from 'zod';
@@ -14,7 +14,8 @@ export const invoices = pgTable('invoices', {
   invoiceId: uuid('invoice_id').primaryKey().defaultRandom().notNull(),
   consultationId: uuid('consultation_id').references(() => consultations.consultationId, { onDelete: 'restrict' }).unique(),
   patientId: uuid('patient_id').references(() => users.userId, { onDelete: 'restrict' }).notNull(),
-  doctorId: uuid('doctor_id').references(() => doctors.doctorId, { onDelete: 'restrict' }).notNull(),
+  // 0036: empty only for a feature invoice (paid to IsanoMed, no doctor involved).
+  doctorId: uuid('doctor_id').references(() => doctors.doctorId, { onDelete: 'restrict' }),
   invoiceNumber: varchar('invoice_number', { length: 20 }).unique().notNull(),
   notes: text('notes'),
   totalAmount: decimal('total_amount', { precision: 10, scale: 2 }).default('0.00').notNull(),
@@ -29,6 +30,28 @@ export const invoices = pgTable('invoices', {
   costSplitBy: uuid('cost_split_by'),
   costSplitAt: timestamp('cost_split_at', { withTimezone: true }),
   costSplitNote: varchar('cost_split_note', { length: 300 }),
+  // 0036: what the invoice is for and who receives the money (booking fee and features: IsanoMed;
+  // consultation: the clinic), who pays it and how (PAY-1..9). Never card details, PINs or bank logins.
+  invoiceType: varchar('invoice_type', { length: 15 }).$type<'consultation' | 'booking_fee' | 'feature'>().default('consultation').notNull(),
+  payee: varchar('payee', { length: 10 }).$type<'clinic' | 'isanomed'>().default('clinic').notNull(),
+  appointmentId: uuid('appointment_id'),
+  facilityId: uuid('facility_id'),
+  featureKey: varchar('feature_key', { length: 60 }),
+  payerKind: varchar('payer_kind', { length: 10 }).$type<'patient' | 'other'>(),
+  payerName: varchar('payer_name', { length: 200 }),
+  payerPhone: varchar('payer_phone', { length: 20 }),
+  payerAgreedByPatient: boolean('payer_agreed_by_patient'),
+  paymentWay: varchar('payment_way', { length: 15 }).$type<'mtn_momo' | 'airtel_money' | 'card' | 'bank_transfer'>(),
+  recordedBy: uuid('recorded_by'),
+  issuedAt: timestamp('issued_at', { withTimezone: true }),
+  dueAt: timestamp('due_at', { withTimezone: true }),
+  replacesInvoiceId: uuid('replaces_invoice_id'),
+  cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+  cancelReason: varchar('cancel_reason', { length: 300 }),
+  creditApplied: decimal('credit_applied', { precision: 10, scale: 2 }),
+  payTokenHash: varchar('pay_token_hash', { length: 64 }),
+  markedPaidBy: uuid('marked_paid_by'),
+  bankReference: varchar('bank_reference', { length: 100 }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

@@ -21,6 +21,7 @@ import {
   type IsanoMessageRow,
   type IsanoQuestion,
   type IsanoSessionRow,
+  type IsanoReference,
   type IsanoSource,
   type IsanoSummary,
   type IsanoSymptom,
@@ -315,6 +316,7 @@ export const presentMessage = (m: IsanoMessageRow) => ({
   ...(m.question ? { question: m.question } : {}),
   ...(m.suggestions?.length ? { suggestions: m.suggestions } : {}),
   ...(m.sources?.length ? { sources: m.sources } : {}),
+  ...(m.references?.length ? { references: m.references } : {}),
   ...(m.safety ? { safety: m.safety } : {}),
 });
 
@@ -498,6 +500,21 @@ const toAiMessages = (rows: IsanoMessageRow[]) => {
   return { kept, body: kept.map((m) => ({ role: m.role === 'patient' ? 'patient' : 'isano', text: m.text.slice(0, 2000) })) };
 };
 
+/** A cited passage as stored on the message and shown to the patient (contract IsanoReference). */
+export const toIsanoReference = (r: NonNullable<CompanionResult['references']>[number]): IsanoReference => ({
+  id: r.id,
+  title: r.title,
+  publisher: r.publisher,
+  url: r.url,
+  heading: r.heading,
+  quote: r.quote,
+  publishedOn: r.publishedOn,
+  fetchedAt: r.fetchedAt,
+  licence: r.licence,
+  attribution: r.attribution,
+  permission: r.permission,
+});
+
 /** Backend check of a companion reply on top of the AI service's (pure, for tests). */
 export const checkCompanionResult = (
   result: CompanionResult,
@@ -513,8 +530,11 @@ export const checkCompanionResult = (
   const sources = result.sources.filter((x) => opts.knownSourceIds.has(x.id));
   const symptoms = result.symptoms.filter((x) => !screenPatientText(x.label, opts.medicineWords) && x.sourceIds.every((id) => opts.knownSourceIds.has(id)));
   const suggestions = [...new Set(result.suggestions)].filter((a) => (ISANO_ACTIONS as readonly string[]).includes(a));
+  // Reference links must be https and each passage cited once; the AI service built them from its library.
+  const references = (result.references ?? []).filter((r, i, all) => /^https:\/\//.test(r.url) && all.findIndex((x) => x.id === r.id) === i).slice(0, 5);
   removed += result.sources.length - sources.length + result.symptoms.length - symptoms.length + result.suggestions.length - suggestions.length;
-  return { result: { ...result, questionId, sources, symptoms, suggestions }, removed };
+  removed += (result.references?.length ?? 0) - references.length;
+  return { result: { ...result, questionId, sources, symptoms, suggestions, references }, removed };
 };
 
 export const postMessage = async (patientUserId: string, sessionId: string, input: { text: string; answer?: { questionId: string; value: unknown } }) => {
@@ -601,6 +621,7 @@ export const postMessage = async (patientUserId: string, sessionId: string, inpu
             suggestions: [...actions].slice(0, 5).map((a) => suggestion(a, language)),
             sources,
             symptoms,
+            ...(r.references?.length ? { references: r.references.map(toIsanoReference) } : {}),
           },
           // The AI's danger flag only ever adds this fixed caution (never from the AI).
           ...(r.possibleDanger

@@ -67,7 +67,7 @@ export const createProfileSchema = z.object({
 
 export const profileSearchSchema = z.object({
   search: z.string().min(2, 'Search term must be at least 2 characters'),
-  userType: z.enum(['patient', 'doctor', 'nurse', 'staff', 'admin', 'super_admin', 'sponsor']).optional(),
+  userType: z.enum(['patient', 'doctor', 'nurse', 'staff', 'admin', 'super_admin']).optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(10),
 });

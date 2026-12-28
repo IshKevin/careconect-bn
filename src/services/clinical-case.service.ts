@@ -63,9 +63,9 @@ const requireOpen = (c: ClinicalCase) => {
   if (c.status === 'closed') throw new ConflictError('This case is closed');
 };
 
-/** The holder of the case, or an admin. */
+/** The holder of the case (platform admins hold no clinical access). */
 const requireHolder = (c: ClinicalCase, actor: Actor) => {
-  if (!isAdmin(actor) && c.assignedTo !== actor.userId) throw new AuthorizationError('Only the clinician holding this case can do this');
+  if (c.assignedTo !== actor.userId) throw new AuthorizationError('Only the clinician holding this case can do this');
 };
 
 // ---------------------------------------------------------------------------
@@ -215,7 +215,8 @@ export const listCases = async (actor: Actor, filter: { scope: 'mine' | 'unassig
   for (const id of holderIds) holders.set(id, await nameOf(id));
   return rows.map(({ c, firstName, lastName, dateOfBirth, gender }) => ({
     caseId: c.caseId,
-    title: c.title,
+    // Platform admins coordinate the queue without clinical content (the title describes the problem).
+    title: isAdmin(actor) ? null : c.title,
     source: c.source,
     urgency: c.urgency,
     status: c.status,
@@ -283,7 +284,8 @@ export const assignCase = async (actor: Actor, caseId: string, input: { toUserId
     return row;
   });
   if (!updated) throw new ConflictError('The case changed since you opened it. Refresh and try again');
-  return getCase(actor, caseId);
+  // The admin who assigned it does not see the clinical details.
+  return { caseId, status: updated.status, assignedTo: { userId: input.toUserId, name: await nameOf(input.toUserId) } };
 };
 
 /** The holder hands the case back to the queue, with a reason. */
@@ -312,7 +314,7 @@ export const releaseCase = async (actor: Actor, caseId: string, input: { reason:
 export const escalateCase = async (actor: Actor, caseId: string, input: { toUserId: string; reason: string }) => {
   const c = await caseOr404(caseId);
   requireOpen(c);
-  if (c.assignedTo !== actor.userId && !isAdmin(actor)) {
+  if (c.assignedTo !== actor.userId) {
     if (actor.userType !== 'nurse' || !(await canReadMedicalRecord(actor, c.patientUserId))) {
       throw new AuthorizationError('Only the clinician holding this case, or a nurse caring for the patient, can escalate it');
     }

@@ -3,7 +3,7 @@ import { relations } from 'drizzle-orm';
 import { invoices } from './invoices';
 import { users } from './users';
 
-export const paymentProviderEnum = pgEnum('payment_provider', ['pesapal', 'demo', 'mtn_momo', 'airtel_money']);
+export const paymentProviderEnum = pgEnum('payment_provider', ['pesapal', 'demo', 'mtn_momo', 'airtel_money', 'bank_transfer', 'credit']);
 
 export const paymentTransactionStatusEnum = pgEnum('payment_transaction_status', [
   'pending',
@@ -37,6 +37,8 @@ export const paymentTransactions = pgTable(
     failureReason: varchar('failure_reason', { length: 40 }),
     lastCheckedAt: timestamp('last_checked_at', { withTimezone: true }),
     statusChecks: integer('status_checks').default(0).notNull(),
+    // 0036 (PAY-12): the account the money goes to: 'isanomed' or 'clinic:<facility id>:<merchant account>'.
+    payeeAccount: varchar('payee_account', { length: 160 }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
     completedAt: timestamp('completed_at', { withTimezone: true }),

@@ -87,7 +87,7 @@ export const detect = async (): Promise<Finding[]> => {
   const bulk = await rows<{ user_id: string; n: number }>(sql`
     SELECT a.user_id, count(DISTINCT a.details->>'subjectUserId')::int AS n
     FROM audit_logs a JOIN users u ON u.user_id = a.user_id
-    WHERE u.user_type::text NOT IN ('patient', 'sponsor') AND a.details->>'subjectUserId' IS NOT NULL
+    WHERE u.user_type::text <> 'patient' AND a.details->>'subjectUserId' IS NOT NULL
       AND a.details->>'outcome' = 'success' AND a.timestamp > now() - ${BULK_WINDOW}::interval
     GROUP BY a.user_id HAVING count(DISTINCT a.details->>'subjectUserId') >= ${THRESHOLDS.bulkPatients}`);
   for (const b of bulk) {

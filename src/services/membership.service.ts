@@ -86,9 +86,6 @@ const assertRoleFitsAccount = (role: MembershipRole, userType: string) => {
   if (role === 'doctor' && userType !== 'doctor') {
     throw new ValidationError('Only a registered doctor account can hold the doctor role');
   }
-  if (userType === 'sponsor') {
-    throw new ValidationError('Sponsor accounts cannot be facility staff');
-  }
 };
 
 const assertMayGrantRole = (actor: FacilityActor, role: MembershipRole) => {

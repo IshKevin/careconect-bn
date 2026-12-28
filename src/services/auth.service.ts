@@ -14,6 +14,7 @@ import {
   UserWithProfile,
 } from '../db/schemas/users';
 import * as bcrypt from 'bcrypt';
+import { assertIdentityDocumentFree, validateIdentity, writePatientIdentity, type PatientIdentityInput } from './patient-identity.service';
 import * as jwt from 'jsonwebtoken';
 import { config } from '../config/env';
 import { emailService } from './email.service';
@@ -45,7 +46,7 @@ export const LOCKOUT_MINUTES = 15;
 const RESET_TOKEN_PURPOSE = 'password_reset';
 
 /** Account types that may sign in with a phone number (SMS code, or phone and password). */
-export const PHONE_SIGN_IN_TYPES: readonly string[] = ['patient', 'sponsor'];
+export const PHONE_SIGN_IN_TYPES: readonly string[] = ['patient'];
 
 /** Email addresses are compared without regard to case or surrounding spaces. */
 export const normalizeEmail = (email: string): string => email.trim().toLowerCase();
@@ -76,7 +77,7 @@ export class AuthService {
     const [found] = byPhone
       ? await db.select().from(users).where(eq(users.phoneNumber, phoneNumber!)).limit(1)
       : await db.select().from(users).where(emailMatches(email!)).limit(1);
-    // A phone number signs in only patients and sponsors whose number is confirmed. Staff keep
+    // A phone number signs in only patients whose number is confirmed. Staff keep
     // email and password. Anything else answers like an unknown account.
     const user = found && (!byPhone || (PHONE_SIGN_IN_TYPES.includes(found.userType) && found.phoneVerified)) ? found : undefined;
 
@@ -208,6 +209,13 @@ export class AuthService {
       throw new ConflictError('An account with this email address or phone number already exists');
     }
 
+    // REG-1: a patient registers with identification only, and one account per identity document.
+    const identity = userType === 'patient' ? (data as unknown as PatientIdentityInput) : null;
+    if (identity) {
+      validateIdentity(identity);
+      await assertIdentityDocumentFree(identity.idType, identity.idNumber);
+    }
+
     // Hash password
     const passwordHash = await bcrypt.hash(password, config.encryption.saltRounds);
 
@@ -235,6 +243,8 @@ export class AuthService {
           createdAt: new Date(),
           updatedAt: new Date(),
         });
+
+        if (identity) await writePatientIdentity(tx, userId, identity, userId);
 
         if (userType === 'patient') {
           await publishEvent(

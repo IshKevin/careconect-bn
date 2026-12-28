@@ -55,7 +55,7 @@ export class AppointmentController {
     const startTime = Date.now();
     try {
       const data = bookAppointmentSchema.parse(req.body);
-      // A sponsor books for a linked patient; a patient books for themselves (or a patient they sponsor).
+      // A patient books for themselves, or for a person they are guardian or caregiver for (PD10).
       const { patientUserId } = z.object({ patientUserId: z.string().uuid().optional() }).parse(req.body);
       const targetPatientId = patientUserId ?? req.user!.userId;
       await assertEmailVerified(req.user!.userId);

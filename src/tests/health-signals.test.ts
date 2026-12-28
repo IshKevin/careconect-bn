@@ -42,7 +42,7 @@ jest.mock('../config/database', () => {
   };
   return { db };
 });
-jest.mock('../services/access.service', () => ({ canReadMedicalRecord: jest.fn() }));
+jest.mock('../services/access.service', () => ({ canReadMedicalRecord: jest.fn(), canWriteMedicalRecord: jest.fn() }));
 jest.mock('../services/emergency.service', () => ({
   patientProfile: jest.fn().mockResolvedValue({ ageBand: '40-64', sex: 'female' }),
   raiseSignal: jest.fn().mockResolvedValue({ level: 'urgent', caseId: '99999999-9999-4999-8999-999999999999', duplicate: false }),
@@ -54,7 +54,7 @@ jest.mock('../services/file.service', () => ({ getFileRow: jest.fn(), readFile: 
 jest.mock('../services/ai-client.service', () => ({ callAi: jest.fn() }));
 
 import { config } from '../config/env';
-import { canReadMedicalRecord } from '../services/access.service';
+import { canReadMedicalRecord, canWriteMedicalRecord } from '../services/access.service';
 import { patientProfile, raiseSignal } from '../services/emergency.service';
 import { getSettings } from '../services/settings.service';
 import { assertConsent } from '../services/consent.service';
@@ -75,6 +75,7 @@ import {
 import { extractDocument, reviewItem } from '../services/document-extraction.service';
 
 const canRead = canReadMedicalRecord as jest.MockedFunction<typeof canReadMedicalRecord>;
+const canWrite = canWriteMedicalRecord as jest.MockedFunction<typeof canWriteMedicalRecord>;
 const PATIENT = '22222222-2222-4222-8222-222222222222';
 const NURSE = { userId: '44444444-4444-4444-8444-444444444444', userType: 'nurse' };
 const contentDir = path.resolve(process.cwd(), config.clinicalContent.dir);
@@ -349,11 +350,6 @@ describe('document extraction (AI11)', () => {
     expect(callAi).not.toHaveBeenCalled();
   });
 
-  it('sponsors cannot run it', async () => {
-    access.mockResolvedValue({ doc, view: 'all' });
-    await expect(extractDocument({ userId: 'sp', userType: 'sponsor' }, 'd1')).rejects.toThrow(/Only the patient or their care team/);
-  });
-
   it('sends the file and the allowed kinds, and stores every item as unverified', async () => {
     access.mockResolvedValue({ doc, view: 'all' });
     (getFileRow as jest.Mock).mockResolvedValue({ scanStatus: 'clean', contentType: 'application/pdf' });
@@ -375,40 +371,38 @@ describe('document extraction (AI11)', () => {
     expect(items[0].status).toBeUndefined(); // the column default: unverified
   });
 
-  it('a clinician outside the care team, or a sponsor, cannot review; a reviewed item cannot be reviewed again', async () => {
+  it('a clinician outside the care team, or facility staff, cannot review; a reviewed item cannot be reviewed again', async () => {
     mockResults.push([item]);
     access.mockResolvedValueOnce({ doc, view: 'shared' });
     canRead.mockResolvedValue(false);
     await expect(reviewItem(NURSE, 'i1', { decision: 'accept' })).rejects.toThrow(/Only the patient or their care team/);
     mockResults.push([item]);
     access.mockResolvedValueOnce({ doc, view: 'all' });
-    await expect(reviewItem({ userId: 'sp', userType: 'sponsor' }, 'i1', { decision: 'accept' })).rejects.toThrow(/Only the patient or their care team/);
+    await expect(reviewItem({ userId: 'st', userType: 'staff' }, 'i1', { decision: 'accept' })).rejects.toThrow(/Only the patient or their care team/);
     mockResults.push([{ ...item, status: 'accepted' }]);
     access.mockResolvedValueOnce({ doc, view: 'all' });
     await expect(reviewItem({ userId: PATIENT, userType: 'patient' }, 'i1', { decision: 'reject' })).rejects.toThrow(/already been reviewed/);
     expect(mockCalls).not.toContain('insert');
   });
 
-  it('the patient accepting adds an unverified entry marked as from the document', async () => {
+  it('ACC-6: the patient cannot accept a suggestion into their record (only the treating doctor can); rejecting is allowed', async () => {
     mockResults.push([item]);
     access.mockResolvedValueOnce({ doc, view: 'all' });
-    mockResults.push([{ patientId: 'p1' }]);
-    mockResults.push([{ id: 'med1' }]);
-    mockResults.push([{ ...item, status: 'accepted', reviewedBy: PATIENT, reviewerRole: 'patient', recordKind: 'medication', recordId: 'med1' }]);
-    const result = await reviewItem({ userId: PATIENT, userType: 'patient' }, 'i1', { decision: 'accept' });
-    expect(result).toMatchObject({ status: 'accepted', recordKind: 'medication', recordId: 'med1' });
-    expect(mockValues[0]).toMatchObject({ source: 'document', sourceDocumentId: 'd1', verificationStatus: 'unverified', medicationName: 'Metformin 500 mg' });
+    await expect(reviewItem({ userId: PATIENT, userType: 'patient' }, 'i1', { decision: 'accept' })).rejects.toThrow(/Only the treating doctor/);
+    expect(mockCalls).not.toContain('insert');
   });
 
   it('a clinician accepting (with a correction) adds a clinician-verified entry and keeps the AI text', async () => {
     mockResults.push([{ ...item, kind: 'allergy', text: 'Penicilin' }]);
     access.mockResolvedValueOnce({ doc, view: 'shared' });
     canRead.mockResolvedValue(true);
+    canWrite.mockResolvedValue(true);
     mockResults.push([{ patientId: 'p1' }]);
     mockResults.push([{ id: 'al1' }]);
     mockResults.push([{ ...item, status: 'accepted' }]);
-    await reviewItem(NURSE, 'i1', { decision: 'accept', text: 'Penicillin' });
-    expect(mockValues[0]).toMatchObject({ source: 'document', sourceDocumentId: 'd1', verificationStatus: 'verified', verifiedBy: NURSE.userId, allergenName: 'Penicillin' });
-    expect(mockValues[1]).toMatchObject({ status: 'accepted', acceptedText: 'Penicillin', reviewerRole: 'nurse' });
+    const doctor = { userId: 'doc-1', userType: 'doctor' };
+    await reviewItem(doctor, 'i1', { decision: 'accept', text: 'Penicillin' });
+    expect(mockValues[0]).toMatchObject({ source: 'document', sourceDocumentId: 'd1', verificationStatus: 'verified', verifiedBy: doctor.userId, allergenName: 'Penicillin' });
+    expect(mockValues[1]).toMatchObject({ status: 'accepted', acceptedText: 'Penicillin', reviewerRole: 'doctor' });
   });
 });

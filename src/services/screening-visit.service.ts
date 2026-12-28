@@ -275,7 +275,8 @@ export const visitQueue = async (actor: Actor, filter: 'open' | 'all' = 'open') 
       waitedMinutes: Math.max(0, Math.round(((v.takenAt?.getTime() ?? now) - v.createdAt.getTime()) / 60_000)),
       urgent: v.assessment?.level === 'urgent',
       engineLevel: v.assessment?.level ?? null,
-      reason: v.reason ? v.reason.slice(0, 160) : null,
+      // Platform admins oversee the queue without clinical content.
+      reason: v.reason && !isAdmin(actor) ? v.reason.slice(0, 160) : null,
       patient: {
         userId: known ? v.patientUserId : null,
         name: known ? [firstName, lastName].filter(Boolean).join(' ') || null : null,
@@ -289,8 +290,9 @@ export const visitQueue = async (actor: Actor, filter: 'open' | 'all' = 'open') 
   return out;
 };
 
+// Only the doctor holding the visit opens it (platform admins hold no clinical access).
 const assertHolderOrAdmin = (actor: Actor, v: ScreeningVisitRow) => {
-  if (isAdmin(actor) || v.doctorUserId === actor.userId) return;
+  if (v.doctorUserId === actor.userId && !isAdmin(actor)) return;
   throw new AuthorizationError(v.status === 'waiting' ? 'Take this visit to open it' : 'This visit is held by another doctor');
 };
 

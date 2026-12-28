@@ -53,6 +53,21 @@ export const facilities = pgTable('facilities', {
   offersCollection: boolean('offers_collection').notNull().default(true),
   offersDelivery: boolean('offers_delivery').notNull().default(false),
   deliveryDistricts: jsonb('delivery_districts').$type<string[]>(),
+  // 0036 (PAY-8, PAY-12): where payers pay the clinic. The merchant account receives card and mobile
+  // money through Pesapal; the bank account is shown on invoices paid by transfer. RSSB agreement:
+  // mutuelle patients are warned before booking when it is not confirmed.
+  merchantProvider: varchar('merchant_provider', { length: 20 }).$type<'pesapal'>(),
+  merchantAccountRef: varchar('merchant_account_ref', { length: 120 }),
+  merchantStatus: varchar('merchant_status', { length: 12 }).$type<'not_set' | 'pending' | 'verified' | 'rejected'>().notNull().default('not_set'),
+  merchantVerifiedBy: uuid('merchant_verified_by'),
+  merchantVerifiedAt: timestamp('merchant_verified_at', { withTimezone: true }),
+  bankName: varchar('bank_name', { length: 120 }),
+  bankAccountName: varchar('bank_account_name', { length: 200 }),
+  bankAccountNumber: varchar('bank_account_number', { length: 40 }),
+  bankBranch: varchar('bank_branch', { length: 120 }),
+  rssbAgreement: boolean('rssb_agreement'),
+  paymentAccountsUpdatedBy: uuid('payment_accounts_updated_by'),
+  paymentAccountsUpdatedAt: timestamp('payment_accounts_updated_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 }, (table) => ({

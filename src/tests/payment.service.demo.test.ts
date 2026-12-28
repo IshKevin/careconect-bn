@@ -116,7 +116,7 @@ describe('demo payments', () => {
     await expect(new PaymentService().completeDemoPayment(
       { invoiceId: invoice.invoiceId },
       { userId: 'a7b3b0d7-e771-4e52-8d0d-b5de63a04123', userType: 'patient' },
-    )).rejects.toThrow('You can only pay invoices for yourself or a patient you sponsor');
+    )).rejects.toThrow('You can only pay invoices for yourself or a patient you are guardian for');
 
     expect(mockDb.transaction).not.toHaveBeenCalled();
   });

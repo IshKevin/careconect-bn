@@ -12,10 +12,10 @@ const appointmentController = new AppointmentController();
 // AD14: booking a facility's service can be switched off; booking a doctor directly cannot.
 const facilityBookingFlag = (req: Request, res: Response, next: NextFunction) =>
   req.body?.serviceId ? requireFeature('facility_booking')(req, res, next) : next();
-router.post('/book', requireAuth, requireRole(['patient', 'sponsor']), facilityBookingFlag, appointmentController.bookAppointment.bind(appointmentController));
+router.post('/book', requireAuth, requireRole(['patient']), facilityBookingFlag, appointmentController.bookAppointment.bind(appointmentController));
 router.get('/my-appointments', requireAuth, requireRole(['patient']), appointmentController.getMyAppointments.bind(appointmentController));
-router.put('/:appointmentId/reschedule', requireAuth, requireRole(['patient', 'sponsor']), auditActivity, appointmentController.rescheduleAppointment.bind(appointmentController));
-router.put('/:appointmentId/cancel', requireAuth, requireRole(['patient', 'sponsor']), auditActivity, appointmentController.cancelAppointment.bind(appointmentController));
+router.put('/:appointmentId/reschedule', requireAuth, requireRole(['patient']), auditActivity, appointmentController.rescheduleAppointment.bind(appointmentController));
+router.put('/:appointmentId/cancel', requireAuth, requireRole(['patient']), auditActivity, appointmentController.cancelAppointment.bind(appointmentController));
 
 // Doctor endpoints  
 router.post('/doctor-book', requireAuth, requireRole(['doctor']), appointmentController.bookAppointmentForDoctor.bind(appointmentController));

@@ -10,9 +10,16 @@ import { assertStepUp } from './settings.service';
 // account types. Changes need the admin's password and a reason, are numbered versions, are
 // audited, and any change can be reverted (which is itself a new version).
 
-export const FEATURE_KEYS = ['facility_booking', 'pharmacy_orders', 'pharmacy_delivery', 'lab_ordering', 'patient_messaging', 'support_tickets'] as const;
+export const FEATURE_KEYS = [
+  'facility_booking', 'pharmacy_orders', 'pharmacy_delivery', 'lab_ordering', 'patient_messaging', 'support_tickets',
+  // 0036: the feature catalogue (owner decision 4). See feature-catalogue.service.ts for what each covers.
+  'doctor_booking', 'doctor_search', 'facility_directory', 'video_visits', 'isano_companion', 'treatment_requests',
+  'symptom_intake', 'screening_programmes', 'health_readings', 'symptom_diary', 'device_readings', 'patient_documents',
+  'medicine_reminders', 'medicine_refills', 'care_plans', 'health_timeline', 'health_education', 'wellbeing_checkins',
+  'record_corrections', 'insurance_cover', 'lab_results_view', 'data_export', 'emergency_help', 'online_payments',
+] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
-export const AUDIENCE_TYPES = ['patient', 'doctor', 'nurse', 'staff', 'sponsor', 'admin', 'super_admin'] as const;
+export const AUDIENCE_TYPES = ['patient', 'doctor', 'nurse', 'staff', 'admin', 'super_admin'] as const;
 
 const CACHE_MS = 15_000;
 let cache: { flags: Map<string, FeatureFlag>; at: number } | null = null;
@@ -30,11 +37,21 @@ const loadFlags = async () => {
   return cache.flags;
 };
 
+/** 0036: a feature can be limited to dates (available from / until). Locked features are always on. */
+export const withinAvailability = (flag: Pick<FeatureFlag, 'availableFrom' | 'availableUntil'>, at: Date = new Date()) =>
+  (!flag.availableFrom || flag.availableFrom.getTime() <= at.getTime()) && (!flag.availableUntil || at.getTime() < flag.availableUntil.getTime());
+
+/** Forgets the cached flags (after a catalogue change made elsewhere). */
+export const clearFlagCache = () => {
+  cache = null;
+};
+
 /** On unless a flag switches it off for everyone, or limits it to account types this user is not. */
 export const isFeatureEnabled = async (key: FeatureKey, userType?: string) => {
   const flag = (await loadFlags()).get(key);
   if (!flag) return true;
-  if (!flag.enabled) return false;
+  if (flag.locked) return true;
+  if (!flag.enabled || !withinAvailability(flag)) return false;
   return !flag.audience || (userType ? flag.audience.includes(userType) : false);
 };
 
@@ -75,6 +92,7 @@ const write = async (
   db.transaction(async (tx) => {
     const [flag] = await tx.select().from(featureFlags).where(eq(featureFlags.key, key)).for('update');
     if (!flag) throw new NotFoundError('Feature flag');
+    if (flag.locked && (!next.enabled || next.audience)) throw new ValidationError(flag.lockedReason ?? 'This feature cannot be switched off');
     if (expectedVersion !== undefined && flag.version !== expectedVersion) {
       throw new ConflictError(`Someone else changed this flag (now version ${flag.version}). Refresh and try again`);
     }

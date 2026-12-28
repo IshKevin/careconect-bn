@@ -3,7 +3,9 @@ import { relations } from 'drizzle-orm';
 import { users } from './users';
 import { relationshipEnum } from './patients';
 
-// A sponsor (diaspora member) books and pays for a patient in Rwanda.
+// HISTORICAL (closed by migration 0034): sponsor accounts and their links no longer exist as a feature.
+// The table is kept read-only for past records; nothing reads or writes it. A sponsor is now only a payer
+// named on a clinic invoice. Formerly: a sponsor (diaspora member) booked and paid for a patient.
 // Payment or booking alone never grants medical access: that needs medicalAccessGranted,
 // which only the patient can switch on.
 export const sponsorLinkStatusEnum = pgEnum('sponsor_link_status', ['pending', 'active', 'revoked']);

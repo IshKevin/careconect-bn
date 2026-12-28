@@ -90,6 +90,21 @@ export type DocumentsResult = z.infer<typeof documentsResultSchema>;
 // (isano-safety.ts) before anyone sees it.
 const companionSourceId = z.string().regex(/^(message|reading|trend|medicine|allergy|result):[a-z0-9_]{1,64}$/);
 const companionSymptom = z.object({ label: z.string().min(1).max(80), sourceIds: z.array(z.string().regex(/^message:[0-9]{1,3}$/)).min(1).max(40) });
+// Optional: reference passages a health answer cites, rebuilt by the AI service from its library.
+const companionReference = z.object({
+  id: z.string().regex(/^[a-z0-9-]{1,80}#[0-9]{1,4}$/),
+  sourceId: z.string().max(80),
+  title: z.string().min(1).max(200),
+  publisher: z.string().min(1).max(120),
+  url: z.string().regex(/^https:\/\//).max(500),
+  heading: z.string().max(120),
+  quote: z.string().min(1).max(700),
+  publishedOn: z.string().max(10).nullable(),
+  fetchedAt: z.string().max(40),
+  licence: z.string().min(1).max(80),
+  attribution: z.string().min(1).max(400),
+  permission: z.enum(['pending', 'granted']),
+});
 export const companionResultSchema = z.object({
   reply: z.string().min(1).max(1200),
   questionId: z.string().regex(/^[a-z0-9_]{1,64}$/).nullable(),
@@ -98,6 +113,7 @@ export const companionResultSchema = z.object({
   possibleDanger: z.boolean(),
   symptoms: z.array(companionSymptom).max(10),
   notice: z.string().min(1).max(300),
+  references: z.array(companionReference).max(5).optional(),
 });
 export type CompanionResult = z.infer<typeof companionResultSchema>;
 

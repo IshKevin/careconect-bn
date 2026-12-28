@@ -315,6 +315,10 @@ export class ConsultationService {
     if (consultation[0].doctorId !== doctorId) {
       throw new AuthorizationError('You can only update your own consultations');
     }
+    // EMR-7: a signed consultation is locked; later corrections are dated additions (/emr/.../additions).
+    if (consultation[0].status === 'signed') {
+      throw new ConflictError('This consultation is signed and cannot be changed. Add a dated addition instead');
+    }
 
     const [appointment] = await db
       .select({ appointmentStatus: appointments.appointmentStatus })

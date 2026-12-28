@@ -35,6 +35,20 @@ export interface IsanoSource {
   ref?: string;
   label: string;
 }
+/** A reference passage an AI health answer cites (from the AI service's reference library). */
+export interface IsanoReference {
+  id: string;
+  title: string;
+  publisher: string;
+  url: string;
+  heading?: string;
+  quote?: string;
+  publishedOn?: string | null;
+  fetchedAt?: string;
+  licence?: string;
+  attribution?: string;
+  permission: 'pending' | 'granted';
+}
 export interface IsanoSymptom {
   label: string;
   source: string;
@@ -83,6 +97,7 @@ export const isanoMessages = pgTable(
     answer: jsonb('answer').$type<{ questionId: string; value: unknown }>(),
     suggestions: jsonb('suggestions').$type<{ action: IsanoAction; label: string }[]>(),
     sources: jsonb('sources').$type<IsanoSource[]>(),
+    references: jsonb('references').$type<IsanoReference[]>(),
     safety: jsonb('safety').$type<{ redFlag: true; ruleId: string; guidance: string }>(),
     symptoms: jsonb('symptoms').$type<IsanoSymptom[]>(),
     runId: uuid('run_id').references(() => aiRuns.runId, { onDelete: 'set null' }),

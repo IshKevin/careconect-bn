@@ -98,7 +98,7 @@ beforeEach(() => {
 describe('GET /admin/data-collection', () => {
   it('is for admins only', async () => {
     await request(app).get('/api/v1/admin/data-collection').expect(401);
-    for (const role of ['patient', 'doctor', 'nurse', 'staff', 'sponsor']) {
+    for (const role of ['patient', 'doctor', 'nurse', 'staff']) {
       await request(app).get('/api/v1/admin/data-collection').set('x-test-user', as(role)).expect(403);
     }
     expect(mockQueries).toHaveLength(0);
@@ -176,7 +176,7 @@ describe('GET /analytics/events records the export progress', () => {
 describe('GET /patient/my-data', () => {
   it('is for the patient themselves only', async () => {
     await request(app).get('/api/v1/patient/my-data').expect(401);
-    for (const role of ['admin', 'super_admin', 'doctor', 'nurse', 'staff', 'sponsor']) {
+    for (const role of ['admin', 'super_admin', 'doctor', 'nurse', 'staff']) {
       await request(app).get('/api/v1/patient/my-data').set('x-test-user', as(role)).expect(403);
     }
     expect(mockQueries).toHaveLength(0);
