@@ -4,6 +4,7 @@ import { logger } from '../config/logger';
 import {
   careTeam,
   clinicalTasks,
+  historyItems,
   medicationDoseLogs,
   OPEN_REFILL_STATUSES,
   patientMedications,
@@ -25,6 +26,7 @@ import { AuthorizationError, ConflictError, NotFoundError, ValidationError } fro
 import { canReadMedicalRecord } from './access.service';
 import type { Actor } from './clinical-case.service';
 import { createPrescription, itemsAsInput } from './clinical-orders.service';
+import { currentHistory } from './emr/current-history';
 import { checkForPatient } from './medication-safety.service';
 import { notify } from './notify.service';
 import { addToCareTeam, assertVerified, nameOf, professionalStatus } from './professional.service';
@@ -33,8 +35,13 @@ import { addCheckin, WARNING_SIGNS } from './symptom.service';
 
 // PD02-PD05: medicines in daily use.
 //  - The schedule (PD02) lists what reminders and dose logs may refer to: the items of the
-//    patient's signed prescriptions and their own medicines list, in the prescriber's (or the
-//    patient's) own words. Reminders are set and kept on the phone so they work offline; the
+//    patient's signed prescriptions, the active medicines a doctor recorded in the consultation
+//    history (current-history, source 'history') and the old own-medicines list, in the
+//    prescriber's (or the patient's) own words. A doctor-recorded medicine is free text: it is shown
+//    as "recorded by your doctor" with no dose, frequency or time of its own (the doctor's words are
+//    the name); the patient may still set their own reminder times on the phone. Old rows a doctor
+//    brought into the history are not listed again (the doctor's item replaces them), and resolved or
+//    entered-in-error items are not listed at all. Reminders are set and kept on the phone so they work offline; the
 //    server never works out a dose or a time.
 //  - Dose logs (PD03) carry a client record ID made on the phone, so a repeat is never saved twice.
 //  - Side-effect reports (PD04) become a review task for the prescriber or a verified doctor on the
@@ -57,14 +64,22 @@ const requireAccess = async (actor: Actor, patientUserId: string) => {
 
 export const rxKey = (prescriptionId: string, itemIndex: number) => `rx:${prescriptionId}:${itemIndex}`;
 export const ownKey = (medicationId: string) => `own:${medicationId}`;
+export const historyKey = (itemId: string) => `history:${itemId}`;
 
-export const parseMedicineKey = (key: string): { source: 'prescription'; prescriptionId: string; itemIndex: number } | { source: 'own'; medicationId: string } | null => {
+export const parseMedicineKey = (
+  key: string,
+): { source: 'prescription'; prescriptionId: string; itemIndex: number } | { source: 'own'; medicationId: string } | { source: 'history'; itemId: string } | null => {
   const rx = /^rx:([0-9a-f-]{36}):(\d{1,2})$/.exec(key);
   if (rx) return { source: 'prescription', prescriptionId: rx[1], itemIndex: Number(rx[2]) };
   const own = /^own:([0-9a-f-]{36})$/.exec(key);
   if (own) return { source: 'own', medicationId: own[1] };
+  const history = /^history:([0-9a-f-]{36})$/.exec(key);
+  if (history) return { source: 'history', itemId: history[1] };
   return null;
 };
+
+/** Doctor-recorded medicines are free text; the name column holds at most 300 characters. */
+const historyName = (detail: string) => (detail.trim().length > 300 ? `${detail.trim().slice(0, 299)}…` : detail.trim());
 
 export interface ScheduleSource {
   key: string;
@@ -121,45 +136,85 @@ export const prescriptionSources = (p: Pick<Prescription, 'prescriptionId' | 'st
 const patientIdOf = async (patientUserId: string) =>
   (await db.select({ patientId: patients.patientId }).from(patients).where(eq(patients.userId, patientUserId)).limit(1))[0]?.patientId ?? null;
 
-/** Signed prescriptions from the last 400 days and the patient's own medicines list. */
+/** One doctor-recorded medicine as a schedule row (pure, for tests). No dose or time is made up. */
+export const historySource = (i: { itemId: string; detail: string; createdAt: Date }, recordedByName: string | null): ScheduleSource => ({
+  key: historyKey(i.itemId),
+  source: 'history',
+  prescriptionId: null,
+  itemIndex: null,
+  medicationId: null,
+  medicineCode: null,
+  name: historyName(i.detail),
+  strength: null,
+  form: null,
+  dose: null,
+  frequency: null,
+  durationDays: null,
+  instructions: null,
+  prescriberName: recordedByName,
+  startsOn: kigaliDate(i.createdAt),
+  endsOn: null,
+  active: true,
+  endedReason: null,
+});
+
+/**
+ * Signed prescriptions from the last 400 days, the active medicines a doctor recorded in the
+ * consultation history, and the old own-medicines list minus the rows a doctor brought in or replaced.
+ */
 export const medicineSchedule = async (patientUserId: string): Promise<ScheduleSource[]> => {
   const since = new Date(Date.now() - 400 * DAY);
-  const rxRows = await db
-    .select()
-    .from(prescriptions)
-    .where(and(eq(prescriptions.patientUserId, patientUserId), ne(prescriptions.status, 'draft'), gte(prescriptions.signedAt, since)))
-    .orderBy(desc(prescriptions.signedAt));
+  const [rxRows, history] = await Promise.all([
+    db
+      .select()
+      .from(prescriptions)
+      .where(and(eq(prescriptions.patientUserId, patientUserId), ne(prescriptions.status, 'draft'), gte(prescriptions.signedAt, since)))
+      .orderBy(desc(prescriptions.signedAt)),
+    currentHistory(patientUserId),
+  ]);
   const names = new Map<string, string | null>();
   for (const id of new Set(rxRows.map((p) => p.prescriberUserId))) names.set(id, await nameOf(id));
   const fromRx = rxRows.flatMap((p) => prescriptionSources(p, names.get(p.prescriberUserId) ?? null));
-  const patientId = await patientIdOf(patientUserId);
-  const own = patientId ? await db.select().from(patientMedications).where(eq(patientMedications.patientId, patientId)).orderBy(desc(patientMedications.createdAt)) : [];
+
+  // current-history keeps only active doctor items (never resolved or entered in error).
+  const activeIds = new Set(history.medications.map((m) => m.itemId).filter((x): x is string => Boolean(x)));
+  const doctorMeds = history.doctorItems.filter((i) => i.type === 'medication' && activeIds.has(i.itemId)).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  for (const id of new Set(doctorMeds.map((i) => i.recordedBy).filter((x): x is string => Boolean(x)))) if (!names.has(id)) names.set(id, await nameOf(id));
+  const fromHistory = doctorMeds.map((i) => historySource(i, i.recordedBy ? (names.get(i.recordedBy) ?? null) : null));
+
+  const own = history.patientId
+    ? await db.select().from(patientMedications).where(eq(patientMedications.patientId, history.patientId)).orderBy(desc(patientMedications.createdAt))
+    : [];
   const today = kigaliDate(new Date());
-  const fromOwn: ScheduleSource[] = own.map((m) => {
-    const endsOn = m.endDate ? kigaliDate(m.endDate) : null;
-    const stopped = !m.isActive || (endsOn !== null && endsOn < today);
-    return {
-      key: ownKey(m.medicationId),
-      source: 'own',
-      prescriptionId: null,
-      itemIndex: null,
-      medicationId: m.medicationId,
-      medicineCode: null,
-      name: m.medicationName,
-      strength: null,
-      form: null,
-      dose: m.dosage ?? null,
-      frequency: m.frequency ?? null,
-      durationDays: null,
-      instructions: null,
-      prescriberName: null,
-      startsOn: m.startDate ? kigaliDate(m.startDate) : null,
-      endsOn,
-      active: !stopped,
-      endedReason: stopped ? 'stopped' : null,
-    };
-  });
-  return [...fromRx, ...fromOwn];
+  const fromOwn: ScheduleSource[] = own
+    // A row the doctor brought into the history is listed once, as the doctor's item (or not at all
+    // when the doctor marked it resolved or entered in error).
+    .filter((m) => !history.superseded.has(`patient_medications:${m.medicationId}`))
+    .map((m) => {
+      const endsOn = m.endDate ? kigaliDate(m.endDate) : null;
+      const stopped = !m.isActive || (endsOn !== null && endsOn < today);
+      return {
+        key: ownKey(m.medicationId),
+        source: 'own',
+        prescriptionId: null,
+        itemIndex: null,
+        medicationId: m.medicationId,
+        medicineCode: null,
+        name: m.medicationName,
+        strength: null,
+        form: null,
+        dose: m.dosage ?? null,
+        frequency: m.frequency ?? null,
+        durationDays: null,
+        instructions: null,
+        prescriberName: null,
+        startsOn: m.startDate ? kigaliDate(m.startDate) : null,
+        endsOn,
+        active: !stopped,
+        endedReason: stopped ? 'stopped' : null,
+      };
+    });
+  return [...fromRx, ...fromHistory, ...fromOwn];
 };
 
 interface ResolvedMedicine {
@@ -170,6 +225,10 @@ interface ResolvedMedicine {
   medicationId: string | null;
   name: string;
   prescription: Prescription | null;
+  /** For 'history': the doctor who recorded it (reviews a side-effect report like a prescriber). */
+  recordedBy?: string | null;
+  /** False for a doctor-recorded medicine that is no longer active (resolved). */
+  active?: boolean;
 }
 
 /** A medicine key of this patient's, or a validation error. */
@@ -181,6 +240,13 @@ export const resolveMedicine = async (patientUserId: string, key: string): Promi
     const item = p?.items[parsed.itemIndex];
     if (!p || p.patientUserId !== patientUserId || p.status === 'draft' || !item) throw new ValidationError('Unknown medicine');
     return { key, source: 'prescription', prescriptionId: p.prescriptionId, itemIndex: parsed.itemIndex, medicationId: null, name: `${item.name} ${item.strength}`.trim(), prescription: p };
+  }
+  if (parsed.source === 'history') {
+    const [i] = await db.select().from(historyItems).where(eq(historyItems.itemId, parsed.itemId)).limit(1);
+    // Entered in error never existed as far as the patient is concerned; resolved can still be named in
+    // a side-effect report, but no new dose is logged against it (see logDose).
+    if (!i || i.patientUserId !== patientUserId || i.type !== 'medication' || i.status === 'entered_in_error') throw new ValidationError('Unknown medicine');
+    return { key, source: 'history', prescriptionId: null, itemIndex: null, medicationId: null, name: historyName(i.detail), prescription: null, recordedBy: i.recordedBy, active: i.status === 'active' };
   }
   const patientId = await patientIdOf(patientUserId);
   const [m] = patientId
@@ -241,6 +307,16 @@ export const logDose = async (patientUserId: string, input: DoseInput): Promise<
   }
   if (input.status === 'missed' && takenAt) throw new ValidationError('A missed dose has no time taken');
   const medicine = await resolveMedicine(patientUserId, input.medicineKey);
+  if (medicine.source === 'history' && medicine.active === false) {
+    // A phone sending again what it saved before the doctor resolved the medicine gets its entry back.
+    const [earlier] = await db
+      .select()
+      .from(medicationDoseLogs)
+      .where(and(eq(medicationDoseLogs.patientUserId, patientUserId), eq(medicationDoseLogs.clientRecordId, input.clientRecordId)))
+      .limit(1);
+    if (earlier && earlier.medicineKey === medicine.key) return { dose: presentDose(earlier), created: false };
+    throw new ValidationError('Your doctor recorded that you no longer take this medicine');
+  }
   const [inserted] = await db
     .insert(medicationDoseLogs)
     .values({
@@ -449,7 +525,7 @@ export const reportSideEffect = async (patientUserId: string, input: SideEffectI
     checkinId = checkin.checkinId;
   }
 
-  const reviewer = await reviewerFor(patientUserId, medicine.prescription?.prescriberUserId ?? null);
+  const reviewer = await reviewerFor(patientUserId, medicine.prescription?.prescriberUserId ?? medicine.recordedBy ?? null);
   const row = await db.transaction(async (tx) => {
     const task = reviewer
       ? await reviewTask(tx, {

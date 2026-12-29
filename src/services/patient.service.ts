@@ -11,9 +11,12 @@ import {
   patientPreferences,
   patientFamilyLinks,
 } from '../db/schemas/patients';
+import { currentHistory, doctorAllergyRows, doctorConditionRows, doctorMedicationRows, isSuperseded } from './emr/current-history';
 import { NotFoundError, ConflictError, ValidationError, AuthorizationError } from '../utils/errors';
 import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
+
+const newestFirst = (a: { createdAt: Date }, b: { createdAt: Date }) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
 
 // Validation schemas
 const createPatientProfileSchema = z.object({
@@ -279,7 +282,7 @@ export class PatientService {
       return [];
     }
 
-    return await db
+    const rows = await db
       .select({
         historyId: patientMedicalHistory.historyId,
         conditionType: patientMedicalHistory.conditionType,
@@ -298,6 +301,9 @@ export class PatientService {
       .from(patientMedicalHistory)
       .where(eq(patientMedicalHistory.patientId, patient[0].patientId))
       .orderBy(desc(patientMedicalHistory.createdAt));
+    // One source of truth (emr/current-history.ts): the doctor's recorded conditions, and old rows not brought in.
+    const current = await currentHistory(userId);
+    return [...doctorConditionRows(current), ...rows.filter((r) => !isSuperseded(current, 'patient_medical_history', r.historyId))].sort(newestFirst);
   }
 
   // Add allergy
@@ -347,11 +353,14 @@ export class PatientService {
       return [];
     }
 
-    return await db
+    const rows = await db
       .select()
       .from(patientAllergies)
       .where(eq(patientAllergies.patientId, patient[0].patientId))
       .orderBy(desc(patientAllergies.createdAt));
+    // One source of truth (emr/current-history.ts): the doctor's recorded allergies, and old rows not brought in.
+    const current = await currentHistory(userId);
+    return [...doctorAllergyRows(current), ...rows.filter((r) => !isSuperseded(current, 'patient_allergies', r.allergyId))].sort(newestFirst);
   }
 
   // Add medication
@@ -408,11 +417,14 @@ export class PatientService {
       conditions.push(eq(patientMedications.isActive, true));
     }
 
-    return await db
+    const rows = await db
       .select()
       .from(patientMedications)
       .where(and(...conditions))
       .orderBy(desc(patientMedications.createdAt));
+    // One source of truth (emr/current-history.ts): the doctor's recorded medicines, and old rows not brought in.
+    const current = await currentHistory(userId);
+    return [...doctorMedicationRows(current, activeOnly), ...rows.filter((r) => !isSuperseded(current, 'patient_medications', r.medicationId))].sort(newestFirst);
   }
 
   // Update medication status (active/inactive)

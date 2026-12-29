@@ -18,6 +18,7 @@ import {
 } from '../db/schemas';
 import { NotFoundError, ValidationError } from '../utils/errors';
 import { MEASUREMENT_TYPES } from './measurement.service';
+import { currentHistory } from './emr/current-history';
 import { LIFESTYLE_SPEC, lifestyleForTimeline } from './patient-wellbeing.service';
 
 // PA02/PA03: a clinician confirms (or un-confirms) an item the patient recorded.
@@ -161,7 +162,14 @@ export const getTimeline = async (
           .orderBy(desc(patientMedications.createdAt))
           .limit(limit)
       : Promise.resolve([]),
-  ]);  const lifestyle = await lifestyleForTimeline(patientUserId, options.audience ?? 'clinician', before, limit).catch(() => []);
+  ]);
+  // The doctor's consultation history (one source of truth, emr/current-history.ts); never sexual history
+  // and never entries the doctor marked as entered in error.
+  const doctorItems = (await currentHistory(patientUserId)).doctorItems
+    .filter((i) => i.status !== 'entered_in_error' && new Date(i.createdAt) < before)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, limit);
+  const lifestyle = await lifestyleForTimeline(patientUserId, options.audience ?? 'clinician', before, limit).catch(() => []);
 
 
   const statusWord: Record<string, string> = {
@@ -247,6 +255,19 @@ export const getTimeline = async (
       source: m.source,
       link: '/patient/medications',
     })),
+    ...doctorItems.map((i) => {
+      const kind = i.type === 'allergy' ? ('allergy' as const) : i.type === 'medication' ? ('medication' as const) : ('condition' as const);
+      const word = i.type === 'allergy' ? 'Allergy' : i.type === 'medication' ? 'Medicine' : i.type === 'surgical' ? 'Operation' : 'Health history';
+      return {
+        id: `history_item:${i.itemId}`,
+        kind,
+        occurredAt: iso(i.createdAt),
+        title: `${word} recorded by your doctor${i.status === 'resolved' ? ' (no longer current)' : ''}`,
+        detail: i.detail,
+        source: 'clinician',
+        link: '/patient/medical-history',
+      };
+    }),
     ...lifestyle.map((e) => ({
       id: `lifestyle:${e.entryId}`,
       kind: 'lifestyle' as const,

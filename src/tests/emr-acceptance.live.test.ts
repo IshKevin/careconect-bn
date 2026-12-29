@@ -43,6 +43,7 @@ live('EMR phase 3 acceptance (live stack)', () => {
   const tokens: Record<string, string> = {};
   const ids = { patient: '', otherPatient: '', doctorId: '', visit1: '', visit2: '', c1: '', c2: '' };
   const createdHistory: string[] = [];
+  let madeUpPatient = '';
 
   beforeAll(async () => {
     for (const who of ['doctor', 'doctor2', 'patient', 'admin']) tokens[who] = await login(`${who}@demo.isanomed.org`);
@@ -50,7 +51,13 @@ live('EMR phase 3 acceptance (live stack)', () => {
     const [o] = await sql`SELECT user_id FROM users WHERE user_type = 'patient' AND email <> 'patient@demo.isanomed.org' ORDER BY created_at LIMIT 1`;
     const [d] = await sql`SELECT d.doctor_id, d.facility_id FROM doctors d JOIN users u ON u.user_id = d.user_id WHERE u.email = 'doctor@demo.isanomed.org'`;
     ids.patient = p.user_id;
-    ids.otherPatient = o.user_id;
+    // A fresh stack has only the demo patient: then a made-up second patient (no sign-in) is added and removed afterwards.
+    if (o) ids.otherPatient = o.user_id;
+    else {
+      const [made] = await sql`INSERT INTO users (email, password_hash, user_type) VALUES (${`emr-live-other-${Date.now().toString(36)}@demo.isanomed.org`}, 'not-a-hash', 'patient') RETURNING user_id`;
+      ids.otherPatient = made.user_id;
+      madeUpPatient = made.user_id;
+    }
     ids.doctorId = d.doctor_id;
     // Two made-up visits today, at odd seconds so they never collide with a real booking slot.
     const t = (n: number) => `0${n}:${String(Math.floor(Math.random() * 59)).padStart(2, '0')}:${String(1 + Math.floor(Math.random() * 58)).padStart(2, '0')}`;
@@ -71,6 +78,7 @@ live('EMR phase 3 acceptance (live stack)', () => {
         await sql`DELETE FROM appointments WHERE appointment_id IN ${sql(visits)}`;
       }
     }
+    if (madeUpPatient) await sql`DELETE FROM users WHERE user_id = ${madeUpPatient}`.catch(() => undefined);
     await sql.end();
   });
 

@@ -288,6 +288,13 @@
       "when": 1800500000000,
       "tag": "0040_facility_isolation_and_change_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1800600000000,
+      "tag": "0041_dose_logs_history_source",
+      "breakpoints": true
     }
   ]
 }

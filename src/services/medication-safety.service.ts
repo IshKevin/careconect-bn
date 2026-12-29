@@ -5,7 +5,8 @@ import { and, eq, isNotNull, ne } from 'drizzle-orm';
 import { db } from '../config/database';
 import { config } from '../config/env';
 import { logger } from '../config/logger';
-import { medicationSafetyChecks, patientAllergies, patientMedications, patients, prescriptions, type StoredSafetyFinding } from '../db/schemas';
+import { medicationSafetyChecks, prescriptions, type StoredSafetyFinding } from '../db/schemas';
+import { currentHistory } from './emr/current-history';
 import { BaseError } from '../utils/errors';
 import { releaseCheck } from './clinical-release.service';
 
@@ -277,17 +278,14 @@ const DAY = 86_400_000;
 /** Last moment a signed prescription item is meant to be taken: signing day + duration. */
 export const itemEndsAt = (signedAt: Date, durationDays: number) => new Date(signedAt.getTime() + durationDays * DAY);
 
-/** Recorded allergies and current medicines (own list and signed prescriptions still running). */
+/**
+ * Recorded allergies and current medicines, from the one source of truth (emr/current-history.ts): the
+ * doctor's consultation history (active items, drafts included) plus earlier records not brought in or
+ * superseded; and signed prescriptions still running.
+ */
 export const patientMedicationFacts = async (patientUserId: string, opts: { excludePrescriptionId?: string } = {}) => {
-  const [patient] = await db.select({ patientId: patients.patientId }).from(patients).where(eq(patients.userId, patientUserId)).limit(1);
-  const [allergyRows, ownRows, rxRows] = await Promise.all([
-    patient ? db.select({ name: patientAllergies.allergenName }).from(patientAllergies).where(eq(patientAllergies.patientId, patient.patientId)) : Promise.resolve([]),
-    patient
-      ? db
-          .select({ name: patientMedications.medicationName, generic: patientMedications.genericName })
-          .from(patientMedications)
-          .where(and(eq(patientMedications.patientId, patient.patientId), eq(patientMedications.isActive, true)))
-      : Promise.resolve([]),
+  const [history, rxRows] = await Promise.all([
+    currentHistory(patientUserId),
     db
       .select()
       .from(prescriptions)
@@ -295,10 +293,10 @@ export const patientMedicationFacts = async (patientUserId: string, opts: { excl
   ]);
   const now = Date.now();
   const current: CurrentMedicine[] = [
-    ...ownRows.map((r) => ({ code: null, name: [r.name, r.generic].filter(Boolean).join(' / ') })),
+    ...history.medications.map((m) => ({ code: null, name: [m.text, m.generic && m.generic !== m.text ? m.generic : null].filter(Boolean).join(' / ') })),
     ...rxRows.flatMap((p) => p.items.filter((i) => itemEndsAt(p.signedAt!, i.durationDays).getTime() > now).map((i) => ({ code: i.medicineCode, name: i.name }))),
   ];
-  return { allergies: allergyRows.map((a) => a.name), current };
+  return { allergies: history.allergies.map((a) => a.text), current };
 };
 
 export const checkForPatient = async (patientUserId: string, medicineCodes: string[], opts: { excludePrescriptionId?: string } = {}) => {

@@ -10,10 +10,8 @@ import {
   labOrderItems,
   labOrders,
   labResults,
-  patientAllergies,
   patientConsents,
   patientMeasurements,
-  patients,
   treatmentRequests,
   ISANO_ACTIONS,
   type IsanoAction,
@@ -33,6 +31,7 @@ import { adviceFor, patientProfile, raiseSignal } from './emergency.service';
 import { companionContent, contentRef, matchSafety, ownMedicineWords, screenPatientText, textOf, type CompanionContent } from './isano-content.service';
 import { MEASUREMENT_TYPES } from './measurement.service';
 import { medicineSchedule } from './medicines.service';
+import { allergyLabel, currentAllergies, currentMedications, medicationLabel } from './emr/current-history';
 import { notify } from './notify.service';
 import { evaluateCrisis } from './patient-support-content.service';
 import { evaluate } from './rules-engine.service';
@@ -227,18 +226,19 @@ export const recentReadings = async (patientUserId: string, days: number) =>
     .orderBy(desc(patientMeasurements.measuredAt))
     .limit(500);
 
-export const activeMedicines = async (patientUserId: string) =>
-  (await medicineSchedule(patientUserId)).filter((m) => m.active).map((m) => [m.name, m.strength, m.form].filter(Boolean).join(' '));
+/**
+ * Medicines the patient is on now: signed prescriptions still running, plus the one source of truth
+ * (emr/current-history.ts: the doctor's recorded medicines and earlier records not superseded).
+ */
+export const activeMedicines = async (patientUserId: string) => {
+  const [schedule, current] = await Promise.all([medicineSchedule(patientUserId), currentMedications(patientUserId)]);
+  // Doctor-recorded and own-list medicines come from current-history below (once each).
+  const fromRx = schedule.filter((m) => m.active && m.source === 'prescription').map((m) => [m.name, m.strength, m.form].filter(Boolean).join(' '));
+  return [...fromRx, ...current.map(medicationLabel)];
+};
 
-export const allergiesOf = async (patientUserId: string) =>
-  (
-    await db
-      .select({ name: patientAllergies.allergenName, severity: patientAllergies.reactionSeverity })
-      .from(patientAllergies)
-      .innerJoin(patients, eq(patients.patientId, patientAllergies.patientId))
-      .where(eq(patients.userId, patientUserId))
-      .limit(20)
-  ).map((a) => (a.severity ? `${a.name} (${a.severity})` : a.name));
+/** Recorded allergies from the one source of truth (doctor's consultation history + earlier records). */
+export const allergiesOf = async (patientUserId: string) => (await currentAllergies(patientUserId)).slice(0, 20).map(allergyLabel);
 
 export const recentResults = async (patientUserId: string, limit = 5) =>
   (

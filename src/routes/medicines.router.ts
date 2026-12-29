@@ -77,7 +77,7 @@ const subjectOf = (table: 'report' | 'refill'): RequestHandler => (req, res, nex
 
 // ---- Patient ------------------------------------------------------------------------------
 
-const medicineKey = z.string().regex(/^(rx:[0-9a-f-]{36}:[0-9]{1,2}|own:[0-9a-f-]{36})$/, 'Unknown medicine');
+const medicineKey = z.string().regex(/^(rx:[0-9a-f-]{36}:[0-9]{1,2}|own:[0-9a-f-]{36}|history:[0-9a-f-]{36})$/, 'Unknown medicine');
 
 patientMedicinesRouter.get('/medicines/schedule', requireAuth, patientOnly, wrap((req) => medicineSchedule(me(req).userId)));
 patientMedicinesRouter.get('/medicines/doses', requireAuth, patientOnly, wrap((req) => listDoses(me(req).userId, days(req))));

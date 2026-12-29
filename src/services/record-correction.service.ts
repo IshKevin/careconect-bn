@@ -3,6 +3,8 @@ import { db } from '../config/database';
 import {
   consultations,
   doctors,
+  historyItemEvents,
+  historyItems,
   patientAllergies,
   patientMeasurements,
   patientMedicalHistory,
@@ -15,7 +17,7 @@ import {
   type RecordCorrectionRequest,
 } from '../db/schemas';
 import { AuthorizationError, ConflictError, NotFoundError, ValidationError, isUniqueViolation } from '../utils/errors';
-import { canReadMedicalRecord, type AccessRequester } from './access.service';
+import { canReadMedicalRecord, canWriteMedicalRecord, type AccessRequester } from './access.service';
 import { notify } from './notify.service';
 
 // PA10: correction requests and annotations. "Verified clinical records are not silently overwritten."
@@ -50,6 +52,19 @@ const patientIdOf = async (patientUserId: string) => {
 
 const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
 
+// Since the physician-demo change the doctor records allergies, medicines and history in the consultation
+// (history_items). The patient's lists show those items under the same kinds, so a correction request can
+// name one: it is read here, and an accepted amendment changes its text with a history event (never
+// silently) and needs a doctor who may write the file. Sexual history and entries in error are not offered.
+const DOCTOR_TYPES: Partial<Record<CorrectionKind, readonly string[]>> = { allergy: ['allergy'], medication: ['medication'], history: ['medical', 'surgical', 'other'] };
+const doctorItem = async (kind: CorrectionKind, patientUserId: string, recordId: string) => {
+  const types = DOCTOR_TYPES[kind];
+  if (!types || !/^[0-9a-f-]{36}$/i.test(recordId)) return null;
+  const [i] = await db.select().from(historyItems).where(and(eq(historyItems.itemId, recordId), eq(historyItems.patientUserId, patientUserId))).limit(1);
+  return i && types.includes(i.type) && i.status !== 'entered_in_error' ? i : null;
+};
+const DOCTOR_AMENDABLE = ['detail'] as const;
+
 /** What the entry says now, as label + fields. Null when it is not this patient's. */
 export const readEntry = async (
   kind: CorrectionKind,
@@ -59,27 +74,21 @@ export const readEntry = async (
   switch (kind) {
     case 'allergy': {
       const pid = await patientIdOf(patientUserId);
-      if (!pid) return null;
-      const [r] = await db.select().from(patientAllergies).where(and(eq(patientAllergies.allergyId, recordId), eq(patientAllergies.patientId, pid))).limit(1);
-      return r
-        ? { label: r.allergenName, fields: { allergenName: r.allergenName, reactionSeverity: r.reactionSeverity, symptoms: r.symptoms, verificationStatus: r.verificationStatus } }
-        : null;
+      const [r] = pid ? await db.select().from(patientAllergies).where(and(eq(patientAllergies.allergyId, recordId), eq(patientAllergies.patientId, pid))).limit(1) : [];
+      if (r) return { label: r.allergenName, fields: { allergenName: r.allergenName, reactionSeverity: r.reactionSeverity, symptoms: r.symptoms, verificationStatus: r.verificationStatus } };
+      break;
     }
     case 'medication': {
       const pid = await patientIdOf(patientUserId);
-      if (!pid) return null;
-      const [r] = await db.select().from(patientMedications).where(and(eq(patientMedications.medicationId, recordId), eq(patientMedications.patientId, pid))).limit(1);
-      return r
-        ? { label: r.medicationName, fields: { medicationName: r.medicationName, dosage: r.dosage, frequency: r.frequency, isActive: r.isActive, verificationStatus: r.verificationStatus } }
-        : null;
+      const [r] = pid ? await db.select().from(patientMedications).where(and(eq(patientMedications.medicationId, recordId), eq(patientMedications.patientId, pid))).limit(1) : [];
+      if (r) return { label: r.medicationName, fields: { medicationName: r.medicationName, dosage: r.dosage, frequency: r.frequency, isActive: r.isActive, verificationStatus: r.verificationStatus } };
+      break;
     }
     case 'history': {
       const pid = await patientIdOf(patientUserId);
-      if (!pid) return null;
-      const [r] = await db.select().from(patientMedicalHistory).where(and(eq(patientMedicalHistory.historyId, recordId), eq(patientMedicalHistory.patientId, pid))).limit(1);
-      return r
-        ? { label: r.conditionName, fields: { conditionName: r.conditionName, severity: r.severity, notes: r.notes, verificationStatus: r.verificationStatus } }
-        : null;
+      const [r] = pid ? await db.select().from(patientMedicalHistory).where(and(eq(patientMedicalHistory.historyId, recordId), eq(patientMedicalHistory.patientId, pid))).limit(1) : [];
+      if (r) return { label: r.conditionName, fields: { conditionName: r.conditionName, severity: r.severity, notes: r.notes, verificationStatus: r.verificationStatus } };
+      break;
     }
     case 'measurement': {
       const [r] = await db.select().from(patientMeasurements).where(and(eq(patientMeasurements.measurementId, recordId), eq(patientMeasurements.patientUserId, patientUserId))).limit(1);
@@ -101,7 +110,8 @@ export const readEntry = async (
       return r ? { label: `Consultation on ${iso(r.at)?.slice(0, 10)}`, fields: { consultationId: r.id, date: iso(r.at), doctor: [r.first, r.last].filter(Boolean).join(' ') || null } } : null;
     }
   }
-  return null;
+  const item = await doctorItem(kind, patientUserId, recordId);
+  return item ? { label: item.detail.slice(0, 200), fields: { detail: item.detail, status: item.status, recordedIn: 'consultation' } } : null;
 };
 
 const nameOf = async (userId: string | null) => {
@@ -261,7 +271,7 @@ export const getForClinician = async (user: AccessRequester, requestId: string) 
   return {
     ...(await requestView(r)),
     current: current?.fields ?? null,
-    amendableFields: AMENDABLE_FIELDS[r.recordKind] ?? [],
+    amendableFields: current?.fields.recordedIn === 'consultation' ? (await canWriteMedicalRecord(user, r.patientUserId) ? [...DOCTOR_AMENDABLE] : []) : AMENDABLE_FIELDS[r.recordKind] ?? [],
     annotations: await listAnnotations(r.patientUserId, { recordKind: r.recordKind, recordId: r.recordId }),
   };
 };
@@ -276,7 +286,7 @@ export interface DecisionInput {
 /** Checks an amendment against the fields that may change. Returns only real changes. */
 export const checkAmendment = (kind: CorrectionKind, amend: Record<string, unknown> | undefined, current: Record<string, unknown>) => {
   if (!amend || !Object.keys(amend).length) return {};
-  const allowed = AMENDABLE_FIELDS[kind];
+  const allowed = current.recordedIn === 'consultation' ? DOCTOR_AMENDABLE : AMENDABLE_FIELDS[kind];
   if (!allowed) throw new ValidationError(`${KIND_LABEL[kind]}s are not changed; add a note instead.`);
   const changes: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(amend)) {
@@ -287,7 +297,7 @@ export const checkAmendment = (kind: CorrectionKind, amend: Record<string, unkno
       if (value !== null && !SEVERITIES.includes(String(value))) throw new ValidationError(`${field} must be one of ${SEVERITIES.join(', ')}`);
     } else if (value !== null && (typeof value !== 'string' || value.trim().length > 1000)) {
       throw new ValidationError(`${field} must be text under 1000 characters`);
-    } else if ((field === 'allergenName' || field === 'medicationName' || field === 'conditionName') && !String(value ?? '').trim()) {
+    } else if ((field === 'allergenName' || field === 'medicationName' || field === 'conditionName' || field === 'detail') && !String(value ?? '').trim()) {
       throw new ValidationError(`${field} cannot be empty`);
     }
     const next = typeof value === 'string' ? value.trim() : value;
@@ -307,6 +317,10 @@ export const decideCorrection = async (user: AccessRequester, requestId: string,
   if (!current && input.decision === 'accept') throw new ConflictError('The entry no longer exists. Decline the request with a note.');
   const changes = input.decision === 'accept' ? checkAmendment(r.recordKind, input.amend, current ?? {}) : {};
   const previous = Object.fromEntries(Object.keys(changes).map((k) => [k, current?.[k] ?? null]));
+  const onDoctorItem = current?.recordedIn === 'consultation';
+  if (onDoctorItem && Object.keys(changes).length && !(await canWriteMedicalRecord(user, r.patientUserId))) {
+    throw new AuthorizationError("Only the patient's treating doctor can change what a doctor recorded. Accept with a note, or ask the doctor.");
+  }
   const now = new Date();
 
   await db.transaction(async (tx) => {
@@ -318,7 +332,12 @@ export const decideCorrection = async (user: AccessRequester, requestId: string,
       .limit(1);
     if (locked?.status !== 'pending') throw new ConflictError('This request has already been answered.');
 
-    if (Object.keys(changes).length) {
+    if (Object.keys(changes).length && onDoctorItem) {
+      const [before] = await tx.select().from(historyItems).where(and(eq(historyItems.itemId, r.recordId), eq(historyItems.patientUserId, r.patientUserId))).limit(1);
+      const detail = String(changes.detail).slice(0, 1000);
+      await tx.update(historyItems).set({ detail, updatedAt: now }).where(eq(historyItems.itemId, r.recordId));
+      await tx.insert(historyItemEvents).values({ itemId: r.recordId, consultationId: null, action: 'updated', detailBefore: before?.detail ?? null, detailAfter: detail, statusAfter: before?.status ?? 'active', actorUserId: user.userId });
+    } else if (Object.keys(changes).length) {
       const pid = await patientIdOf(r.patientUserId);
       // The new value is written together with the annotation that keeps the old one (never silently).
       if (r.recordKind === 'allergy') {

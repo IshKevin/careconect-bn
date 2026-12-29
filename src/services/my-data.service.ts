@@ -45,6 +45,8 @@ const countCategories = async (patientUserId: string) => {
       SELECT h.updated_at AS last FROM patient_medical_history h JOIN patients p ON p.patient_id = h.patient_id WHERE p.user_id = ${me}
       UNION ALL SELECT a.updated_at FROM patient_allergies a JOIN patients p ON p.patient_id = a.patient_id WHERE p.user_id = ${me}
       UNION ALL SELECT m.updated_at FROM patient_medications m JOIN patients p ON p.patient_id = m.patient_id WHERE p.user_id = ${me}
+      -- The doctor's consultation history (EMR step 4), one source of truth with the old rows.
+      UNION ALL SELECT i.updated_at FROM history_items i WHERE i.patient_user_id = ${me} AND i.status <> 'entered_in_error'
     ) hh
     UNION ALL
     SELECT 'contacts', count(*)::int, max(updated_at) FROM patient_emergency_contacts WHERE patient_user_id = ${me}

@@ -77,6 +77,19 @@ const ensureFacility = async (): Promise<string> => {
   return facility.facilityId;
 };
 
+/** A second verified demo clinic (made up), used only for isolation checks. */
+const ensureOtherClinic = async (): Promise<string> => {
+  const reg = 'DEMO-FAC-0002';
+  const [existing] = await db.select({ facilityId: facilities.facilityId }).from(facilities).where(eq(facilities.registrationNumber, reg)).limit(1);
+  if (existing) return existing.facilityId;
+  const organizationId = await ensureOrganization();
+  const [facility] = await db
+    .insert(facilities)
+    .values({ organizationId, name: 'IsanoMed Demo Health Centre (other clinic)', facilityType: 'clinic', registrationNumber: reg, district: 'Kicukiro', verificationStatus: 'verified' })
+    .returning();
+  return facility.facilityId;
+};
+
 // Demo doctors work at the demo clinic as active members (PF10).
 // Section 9: a member of the demo clinic in a given role (and department).
 const ensureMembership = async (userId: string, facilityId: string, role: 'facility_admin' | 'receptionist' | 'nurse' | 'doctor' | 'pharmacist' | 'lab_technician', departmentId?: string): Promise<string> => {
@@ -302,6 +315,11 @@ const create = async (): Promise<void> => {
   const nurseUserId = await ensureUser(DEMO_ACCOUNTS.nurse, 'nurse', passwordHash);
   await ensureVerifiedLicence(nurseUserId, 'nursing_licence', 'DEMO-RN-0001');
   await ensureMembership(nurseUserId, facilityId, 'nurse', generalDept);
+  // A second demo clinic with one licensed nurse, who has no relation with the demo patient.
+  const otherClinicId = await ensureOtherClinic();
+  const nurseOtherUserId = await ensureUser(DEMO_ACCOUNTS.nurseOther, 'nurse', passwordHash);
+  await ensureVerifiedLicence(nurseOtherUserId, 'nursing_licence', 'DEMO-RN-0002');
+  await ensureMembership(nurseOtherUserId, otherClinicId, 'nurse');
 
   // Section 10: the demo pharmacy and laboratory, their licensed staff, stock and tests.
   const pharmacyId = await ensureLicensedFacility('DEMO-PHA-0001', 'IsanoMed Demo Pharmacy', 'pharmacy');

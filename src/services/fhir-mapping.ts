@@ -472,6 +472,62 @@ export const toFhirEncounter = (a: AppointmentInput, patientId: string): FhirRes
     period: { start: appointmentStart(String(a.scheduledDate), String(a.scheduledTime)) },
   });
 
+// ------------------------------------------------------------------ The doctor's consultation history (EMR step 4)
+
+/** A history item recorded by a doctor in a consultation (history_items), entered-in-error ones left out. */
+export interface DoctorHistoryInput {
+  itemId: string;
+  type: 'allergy' | 'medical' | 'surgical' | 'medication' | 'other';
+  detail: string;
+  status: 'active' | 'resolved';
+  /** Recorded or confirmed in a signed consultation. */
+  signed: boolean;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+}
+
+/**
+ * Allergies -> AllergyIntolerance, medical -> Condition (problem list), medicines -> MedicationStatement.
+ * Surgical and other history are not exported (like past surgeries in the old table). Items not yet in a
+ * signed consultation are 'unconfirmed'.
+ */
+export const toFhirDoctorHistory = (h: DoctorHistoryInput, patientId: string): FhirResource | null => {
+  if (h.type === 'allergy')
+    return clean({
+      resourceType: 'AllergyIntolerance',
+      id: h.itemId,
+      meta: meta(h.updatedAt),
+      clinicalStatus: { coding: [{ system: ALLERGY_CLINICAL, code: h.status === 'resolved' ? 'resolved' : 'active' }] },
+      verificationStatus: { coding: [{ system: ALLERGY_VERIFICATION, code: h.signed ? 'confirmed' : 'unconfirmed' }] },
+      code: { text: h.detail },
+      patient: ref(patientId),
+      recordedDate: iso(h.createdAt),
+    });
+  if (h.type === 'medical')
+    return clean({
+      resourceType: 'Condition',
+      id: h.itemId,
+      meta: meta(h.updatedAt),
+      clinicalStatus: { coding: [{ system: CONDITION_CLINICAL, code: h.status === 'resolved' ? 'resolved' : 'active' }] },
+      verificationStatus: { coding: [{ system: CONDITION_VERIFICATION, code: h.signed ? 'confirmed' : 'unconfirmed' }] },
+      category: [{ coding: [{ system: CONDITION_CATEGORY, code: 'problem-list-item', display: 'Problem List Item' }] }],
+      code: { text: h.detail },
+      subject: ref(patientId),
+      recordedDate: iso(h.createdAt),
+    });
+  if (h.type === 'medication')
+    return clean({
+      resourceType: 'MedicationStatement',
+      id: h.itemId,
+      meta: meta(h.updatedAt),
+      status: h.status === 'resolved' ? 'stopped' : 'active',
+      medicationCodeableConcept: { text: h.detail },
+      subject: ref(patientId),
+      dateAsserted: iso(h.createdAt),
+    });
+  return null;
+};
+
 // ------------------------------------------------------------------ Bundle
 
 export interface RecordInput {
@@ -485,6 +541,8 @@ export interface RecordInput {
   measurementLabels?: Record<string, string>;
   labOrders: { order: LabOrder; results: LabResultInput[] }[];
   appointments: AppointmentInput[];
+  /** The doctor's consultation history; old rows it replaced must already be left out of the lists above. */
+  doctorHistory?: DoctorHistoryInput[];
 }
 
 export const buildBundle = (input: RecordInput, now = new Date()): Bundle => {
@@ -495,6 +553,7 @@ export const buildBundle = (input: RecordInput, now = new Date()): Bundle => {
   resources.push(...input.history.filter(isExportableCondition).map((h) => toFhirHistoryCondition(h, pid)));
   resources.push(...input.assessments.flatMap((a) => toFhirDiagnosisConditions(a, pid)));
   resources.push(...input.medications.map((m) => toFhirMedicationStatement(m, pid, now)));
+  resources.push(...(input.doctorHistory ?? []).map((h) => toFhirDoctorHistory(h, pid)).filter((r): r is FhirResource => r !== null));
   resources.push(...input.prescriptions.flatMap((p) => toFhirMedicationRequests(p, pid)));
   resources.push(...input.measurements.map((m) => toFhirVitalObservation(m, pid, input.measurementLabels?.[m.type])));
   for (const { order, results } of input.labOrders) {

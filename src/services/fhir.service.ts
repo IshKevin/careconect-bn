@@ -19,7 +19,8 @@ import {
 import { AuthorizationError, NotFoundError } from '../utils/errors';
 import { assertCanReadMedicalRecord, type AccessRequester } from './access.service';
 import { MEASUREMENT_TYPES } from './measurement.service';
-import { buildBundle, type AssessmentInput, type Bundle, type LabResultInput, type RecordInput } from './fhir-mapping';
+import { currentHistory, isSuperseded } from './emr/current-history';
+import { buildBundle, type DoctorHistoryInput, type AssessmentInput, type Bundle, type LabResultInput, type RecordInput } from './fhir-mapping';
 
 // CC11 / PA09: export of one patient's record as a FHIR R4 Bundle (type "collection").
 // Export only: no import and no exchange with partners.
@@ -147,6 +148,20 @@ export const loadRecord = async (patientUserId: string): Promise<RecordInput> =>
 
   const updatedTimes = [person.userUpdatedAt, person.profileUpdatedAt, patientRow?.updatedAt].filter(Boolean).map((d) => new Date(d as Date).getTime());
 
+  // One source of truth (emr/current-history.ts): the doctor's history, with the old rows it replaced left out.
+  const current = await currentHistory(patientUserId);
+  const doctorHistory: DoctorHistoryInput[] = current.doctorItems
+    .filter((i) => i.status !== 'entered_in_error' && i.type !== 'sexual')
+    .map((i) => ({
+      itemId: i.itemId,
+      type: i.type as DoctorHistoryInput['type'],
+      detail: i.detail,
+      status: i.status as 'active' | 'resolved',
+      signed: current.signedItemIds.has(i.itemId),
+      createdAt: i.createdAt,
+      updatedAt: i.updatedAt,
+    }));
+
   return {
     patient: {
       userId: person.userId,
@@ -160,10 +175,11 @@ export const loadRecord = async (patientUserId: string): Promise<RecordInput> =>
       medicalRecordNumber: patientRow?.medicalRecordNumber ?? null,
       updatedAt: updatedTimes.length ? new Date(Math.max(...updatedTimes)) : null,
     },
-    allergies,
-    history,
+    allergies: allergies.filter((a) => !isSuperseded(current, 'patient_allergies', a.allergyId)),
+    history: history.filter((h) => !isSuperseded(current, 'patient_medical_history', h.historyId)),
     assessments,
-    medications,
+    medications: medications.filter((m) => !isSuperseded(current, 'patient_medications', m.medicationId)),
+    doctorHistory,
     prescriptions: prescriptionRows.map((p) => ({ ...p, prescriberName: names.get(p.prescriberUserId) ?? null })),
     measurements,
     measurementLabels: Object.fromEntries(Object.entries(MEASUREMENT_TYPES).map(([k, v]) => [k, v.label])),

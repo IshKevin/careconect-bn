@@ -9,9 +9,7 @@ import {
   emergencyNotifications,
   emergencyResponders,
   emergencySignals,
-  patientAllergies,
   patientEmergencyContacts,
-  patientMedicalHistory,
   patientPreferences,
   patients,
   userProfiles,
@@ -32,6 +30,7 @@ import { ageBandFor } from './clinical-content.service';
 import { evaluate, higher, type Evaluation, type Facts } from './rules-engine.service';
 import { assertDispatchConfirmed, caseDispatches, patientDispatchView } from './dispatch.service';
 import { webLink } from './site-url';
+import { currentHistory } from './emr/current-history';
 import { defineRecurring } from './jobs.service';
 
 // Section 7: emergency cases.
@@ -701,19 +700,10 @@ export const getCase = async (caseId: string) => {
     .leftJoin(userProfiles, eq(userProfiles.userId, users.userId))
     .where(eq(users.userId, c.patientUserId))
     .limit(1);
-  const [patient] = await db.select({ patientId: patients.patientId }).from(patients).where(eq(patients.userId, c.patientUserId)).limit(1);
-  const allergies = patient
-    ? await db
-        .select({ name: patientAllergies.allergenName, severity: patientAllergies.reactionSeverity, verification: patientAllergies.verificationStatus })
-        .from(patientAllergies)
-        .where(eq(patientAllergies.patientId, patient.patientId))
-    : [];
-  const conditions = patient
-    ? await db
-        .select({ name: patientMedicalHistory.conditionName, verification: patientMedicalHistory.verificationStatus })
-        .from(patientMedicalHistory)
-        .where(eq(patientMedicalHistory.patientId, patient.patientId))
-    : [];
+  // Allergies and conditions from the one source of truth (doctor's consultation history + earlier records).
+  const current = await currentHistory(c.patientUserId);
+  const allergies = current.allergies.map((a) => ({ name: a.text, severity: a.severity, verification: a.verified ? 'verified' : 'unverified' }));
+  const conditions = current.conditions.map((h) => ({ name: h.text, verification: h.verified ? 'verified' : 'unverified' }));
   const contacts = await db
     .select({
       name: patientEmergencyContacts.name,

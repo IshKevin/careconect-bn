@@ -1,12 +1,9 @@
-import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt, sql } from 'drizzle-orm';
 import { db } from '../config/database';
 import {
   emergencyCards,
   lifestyleEntries,
-  patientAllergies,
   patientEmergencyContacts,
-  patientMedicalHistory,
-  patientMedications,
   patientPreferences,
   patients,
   patientWellbeingSettings,
@@ -21,6 +18,7 @@ import {
 import { ConflictError, NotFoundError, ValidationError } from '../utils/errors';
 import { patientProfile, raiseSignal, toLocation, type LocationInput } from './emergency.service';
 import { getSettings } from './settings.service';
+import { currentHistory } from './emr/current-history';
 import {
   assessCheckinAnswers,
   checkinForClient,
@@ -401,38 +399,17 @@ export const composeCard = async (patientUserId: string, choices: { items: Emerg
     card.name = p ? [p.f, p.l].filter(Boolean).join(' ') || null : null;
   }
   if (want.has('blood_type')) card.bloodType = patient?.bloodType ?? null;
+  // Allergies, conditions and medicines from the one source of truth (emr/current-history.ts).
+  const current = want.has('allergies') || want.has('conditions') || want.has('medicines') ? await currentHistory(patientUserId) : null;
+  const byText = (x: { text: string }, y: { text: string }) => x.text.localeCompare(y.text);
   if (want.has('allergies')) {
-    card.allergies = patient
-      ? (
-          await db
-            .select({ name: patientAllergies.allergenName, severity: patientAllergies.reactionSeverity, status: patientAllergies.verificationStatus })
-            .from(patientAllergies)
-            .where(eq(patientAllergies.patientId, patient.patientId))
-            .orderBy(asc(patientAllergies.allergenName))
-        ).map((a) => ({ name: a.name, severity: a.severity ?? null, verified: a.status === 'verified' }))
-      : [];
+    card.allergies = [...current!.allergies].sort(byText).map((a) => ({ name: a.text, severity: a.severity, verified: a.verified }));
   }
   if (want.has('conditions')) {
-    card.conditions = patient
-      ? (
-          await db
-            .select({ name: patientMedicalHistory.conditionName, status: patientMedicalHistory.verificationStatus })
-            .from(patientMedicalHistory)
-            .where(and(eq(patientMedicalHistory.patientId, patient.patientId), eq(patientMedicalHistory.conditionType, 'chronic_condition'), isNull(patientMedicalHistory.resolvedDate)))
-            .orderBy(asc(patientMedicalHistory.conditionName))
-        ).map((c) => ({ name: c.name, verified: c.status === 'verified' }))
-      : [];
+    card.conditions = current!.conditions.filter((c) => c.kind === 'medical').sort(byText).map((c) => ({ name: c.text, verified: c.verified }));
   }
   if (want.has('medicines')) {
-    card.medicines = patient
-      ? (
-          await db
-            .select({ name: patientMedications.medicationName, dosage: patientMedications.dosage, frequency: patientMedications.frequency, status: patientMedications.verificationStatus })
-            .from(patientMedications)
-            .where(and(eq(patientMedications.patientId, patient.patientId), eq(patientMedications.isActive, true)))
-            .orderBy(asc(patientMedications.medicationName))
-        ).map((m) => ({ name: m.name, dosage: m.dosage ?? null, frequency: m.frequency ?? null, verified: m.status === 'verified' }))
-      : [];
+    card.medicines = [...current!.medications].sort(byText).map((m) => ({ name: m.text, dosage: m.dosage ?? null, frequency: m.frequency ?? null, verified: m.verified }));
   }
   if (want.has('emergency_contacts')) {
     card.emergencyContacts = choices.contactIds.length

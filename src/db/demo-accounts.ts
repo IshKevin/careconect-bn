@@ -23,6 +23,9 @@ export const DEMO_ACCOUNTS = {
   // one whose licence expired on the 30 June cut-off. Neither is listed, bookable or able to open a file.
   doctorPending: { email: `doctor-pending@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900012', firstName: 'Paul', lastName: 'Kagame-Demo' },
   doctorExpired: { email: `doctor-expired@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900013', firstName: 'Alice', lastName: 'Umutoni' },
+  // A licensed nurse at ANOTHER demo clinic: neither on the demo patient's care team nor at a facility where
+  // the patient is booked, so the permission engine refuses her the patient's file (least-privilege checks).
+  nurseOther: { email: `nurse2@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900014', firstName: 'Esther', lastName: 'Uwera' },
 } as const;
 
 /** PD10 demo: a child under 16 registered by the demo patient (no sign-in of its own). Made-up data. */

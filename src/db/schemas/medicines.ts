@@ -8,7 +8,9 @@ import { clinicalTasks, prescriptions } from './clinical';
 
 export const DOSE_STATUSES = ['taken', 'missed', 'delayed'] as const;
 export type DoseStatus = (typeof DOSE_STATUSES)[number];
-export type MedicineSource = 'prescription' | 'own';
+// 'history': an active medicine the doctor recorded in the consultation history (history_items, type
+// 'medication'); key 'history:<itemId>'. Migration 0041 allows it in medication_dose_logs.source.
+export type MedicineSource = 'prescription' | 'own' | 'history';
 
 export const medicationDoseLogs = pgTable(
   'medication_dose_logs',
