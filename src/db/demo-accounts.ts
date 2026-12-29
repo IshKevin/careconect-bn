@@ -21,7 +21,7 @@ export const DEMO_ACCOUNTS = {
   labTechTwo: { email: `lab2@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900011', firstName: 'Emmanuel', lastName: 'Hakizimana' },
   // Physician demo phase 1 tests (DOC-3/DOC-4): a doctor whose licence is waiting for the RMDC check, and
   // one whose licence expired on the 30 June cut-off. Neither is listed, bookable or able to open a file.
-  doctorPending: { email: `doctor-pending@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900012', firstName: 'Paul', lastName: 'Kagame-Demo' },
+  doctorPending: { email: `doctor-pending@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900012', firstName: 'Paul', lastName: 'Habimana' },
   doctorExpired: { email: `doctor-expired@${DEMO_EMAIL_DOMAIN}`, phone: '+250788900013', firstName: 'Alice', lastName: 'Umutoni' },
   // A licensed nurse at ANOTHER demo clinic: neither on the demo patient's care team nor at a facility where
   // the patient is booked, so the permission engine refuses her the patient's file (least-privilege checks).
